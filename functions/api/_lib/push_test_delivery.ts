@@ -1,6 +1,7 @@
 import { nowMs } from './db';
 import { sendPushNotification, type PushEnv, type PushSubscriptionRow } from './push';
 import { isJsonObject } from './json';
+import { MAX_PUSH_SUBSCRIPTIONS } from './push_subscriptions';
 
 function isGoneError(error: unknown) {
   if (!isJsonObject(error)) return false;
@@ -22,7 +23,7 @@ export type PushTestDeliveryResult =
 export async function deliverPushTest(input: { db: D1Database; env: PushEnv; userId: string; endpoint?: string; payload: Record<string, unknown> }): Promise<PushTestDeliveryResult> {
   const where = input.endpoint ? 'WHERE user_id = ? AND endpoint = ? AND enabled = 1' : 'WHERE user_id = ? AND enabled = 1';
   const binds = input.endpoint ? [input.userId, input.endpoint] : [input.userId];
-  const { results } = await input.db.prepare(`SELECT id, user_id, endpoint, p256dh, auth, content_encoding FROM push_subscriptions ${where} ORDER BY updated_at DESC`).bind(...binds).all<PushSubscriptionRow>();
+  const { results } = await input.db.prepare(`SELECT id, user_id, endpoint, p256dh, auth, content_encoding FROM push_subscriptions ${where} ORDER BY updated_at DESC LIMIT ?`).bind(...binds, MAX_PUSH_SUBSCRIPTIONS).all<PushSubscriptionRow>();
   if (!results?.length) return { kind: 'no-subscriptions' };
   let sent = 0; let failed = 0; let removed = 0;
   const failures: Array<{ id: string; status: number | null; message: string; removed: boolean }> = [];

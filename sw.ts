@@ -26,6 +26,15 @@ declare global {
 
 const sw = self as unknown as WorkboxServiceWorkerScope;
 const LEGACY_WRITER_PROBE_TIMEOUT_MS = 1_500;
+const NAVIGATION_CACHE = 'fitfocus-public-navigation-v2';
+
+function isPublicRuntimeUrl(url: URL): boolean {
+  return url.origin === sw.location.origin && url.pathname !== '/api' && !url.pathname.startsWith('/api/');
+}
+
+sw.addEventListener('activate', (event) => {
+  event.waitUntil(caches.delete('fitfocus-navigation'));
+});
 
 type JsonRecord = Record<string, unknown>;
 
@@ -180,15 +189,25 @@ sw.addEventListener('message', (event) => {
 });
 
 registerRoute(
-  ({ request }) => request.mode === 'navigate',
+  ({ request, url }) => request.mode === 'navigate' && isPublicRuntimeUrl(url),
   new NetworkFirst({
-    cacheName: 'fitfocus-navigation',
+    cacheName: NAVIGATION_CACHE,
+    plugins: [{
+      cacheWillUpdate: async ({ response }) => {
+        const directives = (response.headers.get('Cache-Control') || '').split(',');
+        const isPrivate = directives.some((directive) => /^\s*(?:no-store|private)\s*(?:=|$)/i.test(directive));
+        return response.status === 200 && !response.redirected && !isPrivate
+          && isPublicRuntimeUrl(new URL(response.url))
+          && response.headers.get('Content-Type')?.toLowerCase().startsWith('text/html')
+          ? response : null;
+      },
+    }],
   })
 );
 
 registerRoute(
   ({ request, url }) =>
-    url.origin === sw.location.origin &&
+    isPublicRuntimeUrl(url) &&
     ['script', 'style', 'image', 'font'].includes(request.destination),
   new StaleWhileRevalidate({
     cacheName: 'fitfocus-static',

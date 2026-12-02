@@ -3743,12 +3743,27 @@ test('food photo analysis retries a batch cooldown and saves both photos once', 
   await expect.poll(() => fixture.counts.completedAiFeatures.filter(feature => feature === 'foodphoto')).toHaveLength(2);
   await expect(page.getByText('Анализирую фото...')).toHaveCount(0);
   const confirm = page.getByRole('button', { name: 'Подтвердить и записать', exact: true });
+  const readDiary = (snapshot: DurableSnapshot) =>
+    JSON.parse(rawValue(snapshot, diaryKey(accountA.id)) ?? '[]') as Array<{ id: string; name: string }>;
+  const editor = page.getByRole('dialog', { name: 'Подтвердите запись по фото' });
+  const photo = editor.locator('img');
+  await expect(photo).toHaveAttribute('src', /.+/);
+  const firstPhoto = await photo.getAttribute('src');
   await confirm.click();
+  // The second draft has the same button label. Wait for the first durable write
+  // and for its editor to be replaced before confirming the next photo.
+  await expect.poll(async () => readDiary(await readDurableSnapshot(page)).map(item => item.name))
+    .toEqual(['Тестовый омлет']);
+  await expect(photo).toHaveAttribute('src', /.+/);
+  await expect(photo).not.toHaveAttribute('src', firstPhoto!);
   await confirm.click();
   await expect(confirm).toHaveCount(0);
+  await expect.poll(async () => readDiary(await readDurableSnapshot(page)).map(item => item.name))
+    .toEqual(['Тестовый омлет', 'Тестовый омлет']);
+  await waitForAccountOutboxIdle(page, accountA);
   const snapshot = await readDurableSnapshot(page);
   const profile = JSON.parse(rawValue(snapshot, profileKey(accountA.id)) ?? 'null') as ReturnType<typeof profileFor> | null;
-  const diary = JSON.parse(rawValue(snapshot, diaryKey(accountA.id)) ?? '[]') as Array<{ id: string; name: string }>;
+  const diary = readDiary(snapshot);
   expect(fixture.counts.aiRequests.filter(entry => entry.feature === 'foodphoto')).toHaveLength(3);
   expect(diary.map(item => item.name)).toEqual(['Тестовый омлет', 'Тестовый омлет']);
   expect(new Set(diary.map(item => item.id)).size).toBe(2);
