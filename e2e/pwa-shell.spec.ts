@@ -67,6 +67,12 @@ test.describe('production PWA shell', () => {
       await page.reload();
       await expect(signIn).toBeInViewport({ ratio: 1, timeout: 5_000 });
       expect(identityRequests).toEqual([]); expect(errors).toEqual([]);
+      const cachedPaths = await page.evaluate(async () => {
+        const names = await caches.keys();
+        const entries = await Promise.all(names.map(async name => (await (await caches.open(name)).keys()).map(request => new URL(request.url).pathname)));
+        return entries.flat();
+      });
+      expect(cachedPaths.some(path => path === '/api' || path.startsWith('/api/'))).toBe(false);
       expect(server.counts.oauth).toBe(1); expect(server.unexpectedApi).toEqual([]);
     } catch (error) {
       await page.screenshot({ path: info.outputPath('auth-shell-failed.png'), timeout: 3000 }).catch(() => {});

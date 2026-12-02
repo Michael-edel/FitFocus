@@ -49,11 +49,13 @@ async function postGoogleAuth(db: ReturnType<typeof makeDb>, emailVerified: bool
   return postGoogleRequest(db);
 }
 
-async function postGoogleRequest(db: ReturnType<typeof makeDb>) {
+async function postGoogleRequest(db: ReturnType<typeof makeDb>, overrides: HeadersInit = {}) {
+  const headers = new Headers({ 'content-type': 'application/json', origin: 'https://fitfocus.test', 'x-forwarded-proto': 'https', 'x-request-id': 'google-identity-01' });
+  new Headers(overrides).forEach((value, key) => headers.set(key, value));
   const context: GoogleAuthContext = {
     request: new Request('https://fitfocus.test/api/auth/google', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-forwarded-proto': 'https', 'x-request-id': 'google-identity-01' },
+      headers,
       body: JSON.stringify({ credential: 'google-id-token' }),
     }),
     env: {
@@ -77,6 +79,21 @@ function hasAdminPromotion(db: ReturnType<typeof makeDb>) {
 describe('/api/auth/google admin promotion', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it.each([
+    [{ origin: 'null' }, 403],
+    [{ 'sec-fetch-site': 'cross-site' }, 403],
+    [{ 'content-type': 'text/plain' }, 415],
+  ] as const)('rejects incompatible request metadata before external or storage effects', async (headers, expectedStatus) => {
+    const db = makeDb();
+    const provider = vi.fn();
+    vi.stubGlobal('fetch', provider);
+    const response = await postGoogleRequest(db, headers as HeadersInit);
+    expect(response.status).toBe(expectedStatus);
+    expect(response.headers.get('Set-Cookie')).toBeNull();
+    expect(provider).not.toHaveBeenCalled();
+    expect(db.runs).toEqual([]);
   });
 
   it('does not auto-promote an admin email when Google reports it unverified', async () => {
