@@ -65,7 +65,9 @@
     "picomatch": "$picomatch",
     "fast-uri": "3.1.9",
     "source-map-js": "1.2.2",
-    "glob": "14.0.3",
+    "glob": "14.0.6",
+    "terser": "5.51.3",
+    "miniflare": { "ws": "8.23.0" },
     "@trickfilm400/rollup-plugin-off-main-thread": "4.0.0"
   }
 }
