@@ -1,3 +1,4 @@
+import { supportTicketQuotaReached } from './support_write_quota';
 import { uuid } from './db';
 import { createSupportTicket } from './support_ticket_create';
 import {
@@ -31,19 +32,19 @@ function detectDeviceFromUserAgent(userAgent: string) {
 }
 
 function buildSystemContext(request: Request, clientContext: string) {
-  const userAgent = request.headers.get('user-agent') || '';
+  const userAgent = (request.headers.get('user-agent') || '').slice(0, 512);
   const rawClient = clientContext.trim();
   const client = rawClient.length > 4000 ? `${rawClient.slice(0, 4000)}...` : rawClient;
   const lines = [
     'Серверная диагностика:',
-    `Detected device: ${detectDeviceFromUserAgent(userAgent) || 'unknown'}`,
-    `Detected browser: ${detectBrowserFromUserAgent(userAgent) || 'unknown'}`,
-    `User-Agent: ${userAgent || 'unknown'}`,
-    `Sec-CH-UA: ${request.headers.get('sec-ch-ua') || 'unknown'}`,
-    `Sec-CH-UA-Platform: ${request.headers.get('sec-ch-ua-platform') || 'unknown'}`,
-    `Sec-CH-UA-Mobile: ${request.headers.get('sec-ch-ua-mobile') || 'unknown'}`,
-    `CF-IPCountry: ${request.headers.get('cf-ipcountry') || 'unknown'}`,
-    `CF-Ray: ${request.headers.get('cf-ray') || 'unknown'}`,
+    `Detected device: ${detectDeviceFromUserAgent(userAgent)?.slice(0, 512) || 'unknown'}`,
+    `Detected browser: ${detectBrowserFromUserAgent(userAgent)?.slice(0, 512) || 'unknown'}`,
+    `User-Agent: ${userAgent?.slice(0, 512) || 'unknown'}`,
+    `Sec-CH-UA: ${request.headers.get('sec-ch-ua')?.slice(0, 512) || 'unknown'}`,
+    `Sec-CH-UA-Platform: ${request.headers.get('sec-ch-ua-platform')?.slice(0, 512) || 'unknown'}`,
+    `Sec-CH-UA-Mobile: ${request.headers.get('sec-ch-ua-mobile')?.slice(0, 512) || 'unknown'}`,
+    `CF-IPCountry: ${request.headers.get('cf-ipcountry')?.slice(0, 512) || 'unknown'}`,
+    `CF-Ray: ${request.headers.get('cf-ray')?.slice(0, 512) || 'unknown'}`,
     `Received: ${new Date().toISOString()}`,
   ];
   if (client) lines.push('', 'Клиентская диагностика:', client.length > 4000 ? `${client.slice(0, 4000)}...` : client);
@@ -52,6 +53,8 @@ function buildSystemContext(request: Request, clientContext: string) {
 
 export type SupportTicketSubmission =
   | { kind: 'validation'; fields: string[] }
+  | { kind: 'fields-too-long' }
+  | { kind: 'limit' }
   | { kind: 'too-many-attachments' }
   | { kind: 'attachment-too-large' }
   | { kind: 'attachment-processing-failed' }
@@ -76,11 +79,18 @@ export async function submitSupportTicket({
   const subject = String(form.get('subject') || '').trim();
   const message = String(form.get('message') || '').trim();
   const files = form.getAll('attachments').filter((entry): entry is File => entry instanceof File && entry.size > 0);
+  const limits = { category: 80, section: 80, subject: 200, message: 4000, steps: 4000,
+    device: 120, browser: 120, contact: 320, app_version: 80, system_context: 4000 };
+  if (Object.entries(limits).some(([field, max]) => {
+    const value = form.get(field);
+    return value !== null && (typeof value !== 'string' || value.length > max);
+  })) return { kind: 'fields-too-long' };
   const fields: string[] = [];
   if (!subject) fields.push('subject');
   if (!message && files.length === 0) fields.push('message');
   if (fields.length) return { kind: 'validation', fields };
   if (files.length > 3) return { kind: 'too-many-attachments' };
+  if (await supportTicketQuotaReached(db, userId)) return { kind: 'limit' };
 
   const userAgent = request.headers.get('user-agent') || '';
   const ticketId = uuid();
@@ -118,6 +128,7 @@ export async function submitSupportTicket({
     return { kind: 'success', ticketId: created.ticketId, attachmentCount: created.attachmentCount };
   } catch (error) {
     await deleteStoredSupportAttachments(bucket, attachments);
+    if (error instanceof Error && /\bSUPPORT_STORAGE_LIMIT\b/.test(error.message)) return { kind: 'limit' };
     throw error;
   }
 }
