@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { logAiEvent, logAiUsage } from '../functions/api/_lib/ai_telemetry';
+import { aiTelemetryFeature, logAiEvent, logAiUsage } from '../functions/api/_lib/ai_telemetry';
 
 describe('AI telemetry', () => {
+  it('uses a single fallback bucket for unrecognized labels', () => {
+    expect(aiTelemetryFeature('weekly_menu')).toBe('weekly_menu');
+    expect(aiTelemetryFeature('unknown-one')).toBe('ai');
+    expect(aiTelemetryFeature('unknown-two')).toBe('ai');
+  });
+
   it('falls back to the legacy ai_events schema without interrupting delivery', async () => {
     const statements: Array<{ sql: string; binds: unknown[] }> = [];
     const db = {
