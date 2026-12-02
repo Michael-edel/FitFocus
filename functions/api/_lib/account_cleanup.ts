@@ -1,4 +1,9 @@
 import { cleanupOldAiRateLimitBuckets } from "./ai_limits";
+import {
+  AI_EVENT_CLEANUP_BATCH_SIZE,
+  AI_EVENT_RETENTION_MS,
+  cleanupOldAiEvents,
+} from "./ai_telemetry";
 import { hardDeleteAccount } from "./account_delete";
 import { logAdminEvent } from "./admin_audit";
 import type { SupportAttachmentBucket } from "./support_attachments";
@@ -17,6 +22,7 @@ export interface CleanupDeletedAccountsResult {
   failed: number;
   failures: Array<{ id: string; error: string }>;
   oldAiRateBucketsDeleted: number;
+  oldAiEventsDeleted: number;
   limit: number;
 }
 
@@ -68,15 +74,43 @@ export async function cleanupDeletedAccounts(
     oldAiRateBucketsDeleted = 0;
   }
 
+  let oldAiEventsDeleted = 0;
+  try {
+    oldAiEventsDeleted = await cleanupOldAiEvents(
+      db,
+      Date.now() - AI_EVENT_RETENTION_MS,
+      AI_EVENT_CLEANUP_BATCH_SIZE,
+    );
+  } catch {
+    oldAiEventsDeleted = 0;
+  }
+
   try {
     await logAdminEvent(db, {
       adminUserId: options.actorUserId || "system:cleanup",
       action: options.logAction || "cleanup_deleted",
-      meta: { found: ids.length, deleted, failed: failures.length, failures: failures.slice(0, 20), limit, oldAiRateBucketsDeleted },
+      meta: {
+        found: ids.length,
+        deleted,
+        failed: failures.length,
+        failures: failures.slice(0, 20),
+        limit,
+        oldAiRateBucketsDeleted,
+        oldAiEventsDeleted,
+      },
     });
   } catch {
     // Audit logging is useful, but cleanup must still return a deterministic result.
   }
 
-  return { ok: true, found: ids.length, deleted, failed: failures.length, failures: failures.slice(0, 20), oldAiRateBucketsDeleted, limit };
+  return {
+    ok: true,
+    found: ids.length,
+    deleted,
+    failed: failures.length,
+    failures: failures.slice(0, 20),
+    oldAiRateBucketsDeleted,
+    oldAiEventsDeleted,
+    limit,
+  };
 }
