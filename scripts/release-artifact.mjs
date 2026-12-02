@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const required = ['dist/index.html', 'dist/sw.js', 'dist/_routes.json', 'dist/_worker.js/index.js',
   'source.tar', 'package-lock.json', 'wrangler.toml', 'migrations/0021_family_menu_generations.sql'];
-const supportedMigrations = new Set(['0021_family_menu_generations.sql', '0022_stripe_subscriptions.sql']);
+const supportedMigrations = new Set(['0021_family_menu_generations.sql', '0022_stripe_subscriptions.sql', '0024_support_storage_limits.sql']);
 
 function inventory(root, directory = root) {
   return readdirSync(directory).sort().flatMap(name => {

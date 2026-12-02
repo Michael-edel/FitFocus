@@ -50,6 +50,8 @@ export async function handleSupportPost({ request, env }: SupportFeedbackContext
 
   const result = await submitSupportTicket({ db, userId: user.sub, bucket: env.SUPPORT_ATTACHMENTS, request, form });
   if (result.kind === "success") return json({ ok: true, ticket_id: result.ticketId, attachment_count: result.attachmentCount });
+  if (result.kind === "limit") return json({ error: "SUPPORT_STORAGE_LIMIT" }, 429);
+  if (result.kind === "fields-too-long") return json({ error: "SUPPORT_FIELDS_TOO_LONG", public_message: "Сократите текст обращения." }, 422);
   if (result.kind === "validation") {
     return json({ error: "VALIDATION_ERROR", code: "REQUIRED_FIELDS", public_message: "Заполните обязательные поля.", fields: result.fields }, 400);
   }
