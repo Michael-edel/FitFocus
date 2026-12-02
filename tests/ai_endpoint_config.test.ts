@@ -93,6 +93,27 @@ async function postAi(
 }
 
 describe('/api/ai server configuration', () => {
+  it.each([
+    ['unknown', 'attacker-controlled-feature'],
+    ['oversized', 'x'.repeat(64)],
+  ])('rejects %s feature labels before telemetry or rate-limit writes', async (_name, feature) => {
+    const db = makeDb();
+    const kv = { get: vi.fn(), put: vi.fn() };
+    const response = await postAi(db, {
+      body: { feature, contents: 'hello' },
+      env: { FITFOCUS_KV: kv },
+    });
+    const body = await response.json() as AiErrorBody;
+
+    expect(response.status).toBe(400);
+    expect(body.error?.code).toBe('INVALID_FEATURE');
+    expect(db.runs.some((run) => run.sql.includes('ai_events'))).toBe(false);
+    expect(db.runs.some((run) => run.sql.includes('ai_rate_limits'))).toBe(false);
+    expect(db.runs.some((run) => run.sql.includes('usage_daily'))).toBe(false);
+    expect(kv.get).not.toHaveBeenCalled();
+    expect(kv.put).not.toHaveBeenCalled();
+  });
+
   it('does not mutate strict rate-limit buckets when OpenAI API key is missing', async () => {
     const db = makeDb();
     const response = await postAi(db);

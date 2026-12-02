@@ -17,7 +17,13 @@ import {
   requestAiProvider,
   type AiProviderResponse,
 } from './ai_provider_request';
-import { logAiEvent, logAiUsage } from './ai_telemetry';
+import {
+  AI_TELEMETRY_FEATURE_MAX_LENGTH,
+  logAiEvent,
+  logAiUsage,
+  parseAiTelemetryFeature,
+  type AiTelemetryFeature,
+} from './ai_telemetry';
 import { readAiDedupCache, writeAiDedupCache } from './ai_dedup_cache';
 import { readRequestText, RequestBodyTooLargeError } from "./request_body";
 import { isJsonObject, safeJsonParse, type JsonObject } from "./json";
@@ -116,7 +122,20 @@ export async function handleAiPost({ request, env }: { request: Request; env: En
     return jsonResponse({ error: { message: "Invalid JSON body" } }, 400);
   }
 
-  const feature = (typeof body?.feature === "string" && body.feature.trim()) ? body.feature.trim() : "ai";
+  let feature: AiTelemetryFeature = "ai";
+  if (typeof body?.feature === "string") {
+    if (body.feature.length > AI_TELEMETRY_FEATURE_MAX_LENGTH) {
+      return jsonResponse({ error: { code: "INVALID_FEATURE", message: "Unsupported AI feature" } }, 400);
+    }
+    const requestedFeature = body.feature.trim();
+    if (requestedFeature) {
+      const parsedFeature = parseAiTelemetryFeature(requestedFeature);
+      if (!parsedFeature) {
+        return jsonResponse({ error: { code: "INVALID_FEATURE", message: "Unsupported AI feature" } }, 400);
+      }
+      feature = parsedFeature;
+    }
+  }
 
   const features = await loadFeatures(env, String(user.sub));
   const settings = await loadSettings(env);
@@ -205,16 +224,6 @@ export async function handleAiPost({ request, env }: { request: Request; env: En
     if (error instanceof AiLimitError || (error instanceof Error && error.name === "AiLimitError")) {
       const aiError = error as AiLimitError;
       const status = Number(aiError.status || 429);
-      await logAiUsage(env, { identity, feature, status, latency: Date.now() - startedAt, bytesIn: bodyText.length });
-      await logAiEvent(env, {
-        userId: identity,
-        feature,
-        status,
-        latencyMs: Date.now() - startedAt,
-        safeMode,
-        requestJson: body,
-        error: aiError.code || "AI_LIMIT",
-      });
       return jsonResponse({
         error: {
           code: aiError.code || "AI_LIMIT",

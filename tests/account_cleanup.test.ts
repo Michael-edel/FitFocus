@@ -47,11 +47,13 @@ async function signJwt(payload: Record<string, unknown>) {
 function makeDb() {
   const batchedSqlByUser = new Map<string, string[]>();
   const deletionSelectBinds: unknown[][] = [];
+  const maintenanceRuns: Array<{ sql: string; binds: unknown[] }> = [];
   let currentUser = '';
 
   const db = {
     batchedSqlByUser,
     deletionSelectBinds,
+    maintenanceRuns,
     prepare(sql: string): PreparedStatement {
       const stmt: PreparedStatement = {
         sql,
@@ -101,6 +103,9 @@ function makeDb() {
           return { results: [] };
         },
         async run() {
+          if (sql.includes('DELETE FROM ai_rate_limits') || sql.includes('DELETE FROM ai_events')) {
+            maintenanceRuns.push({ sql, binds: this.binds });
+          }
           return { success: true, meta: { changes: 1 } };
         },
       };
@@ -133,6 +138,8 @@ describe('cleanupDeletedAccounts', () => {
     expect(result.failures).toEqual([
       { id: 'blocked-user', error: 'SUPPORT_ATTACHMENTS_DELETE_UNAVAILABLE' },
     ]);
+    expect(result.oldAiEventsDeleted).toBe(1);
+    expect(db.maintenanceRuns.some((run) => run.sql.includes('DELETE FROM ai_events') && run.binds[1] === 10_000)).toBe(true);
   });
 
   it('falls back invalid helper limits before querying', async () => {

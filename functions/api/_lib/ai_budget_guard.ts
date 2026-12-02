@@ -18,15 +18,34 @@ function nonNegativeNumber(value: unknown): number {
 
 /** Reads the counters used by the administrator-managed AI budget guard. */
 export async function readAiBudgetUsage(db: D1Database, userId: string, dayStart: number): Promise<AiBudgetUsage> {
-  const [callsRow, costUserRow, costTotalRow] = await Promise.all([
-    db.prepare('SELECT COUNT(*) as cnt FROM ai_events WHERE user_id = ? AND ts >= ?').bind(userId, dayStart).first<{ cnt?: number }>(),
-    db.prepare('SELECT SUM(COALESCE(estimated_cost_usd,0)) as cost FROM ai_events WHERE user_id = ? AND ts >= ?').bind(userId, dayStart).first<{ cost?: number }>(),
-    db.prepare('SELECT SUM(COALESCE(estimated_cost_usd,0)) as cost FROM ai_events WHERE ts >= ?').bind(dayStart).first<{ cost?: number }>(),
+  const day = new Date(dayStart).toISOString().slice(0, 10);
+  const [rollupRow, totalRow] = await Promise.all([
+    db.prepare(
+      'SELECT ai_calls, estimated_cost_usd FROM user_cost_daily WHERE user_id = ? AND day = ?',
+    ).bind(userId, day).first<{ ai_calls?: number; estimated_cost_usd?: number }>(),
+    db.prepare(
+      `SELECT
+        COALESCE((
+          SELECT SUM(COALESCE(estimated_cost_usd, 0)) FROM user_cost_daily WHERE day = ?
+        ), 0) + COALESCE((
+          SELECT SUM(COALESCE(events.estimated_cost_usd, 0))
+          FROM ai_events events
+          WHERE events.ts >= ?
+            AND NOT EXISTS (
+              SELECT 1 FROM user_cost_daily daily
+              WHERE daily.user_id = events.user_id AND daily.day = ?
+            )
+        ), 0) AS cost`,
+    ).bind(day, dayStart, day).first<{ cost?: number }>(),
   ]);
+  const userRow = rollupRow || await db.prepare(
+    `SELECT COUNT(*) AS ai_calls, SUM(COALESCE(estimated_cost_usd, 0)) AS estimated_cost_usd
+     FROM ai_events WHERE user_id = ? AND ts >= ?`,
+  ).bind(userId, dayStart).first<{ ai_calls?: number; estimated_cost_usd?: number }>();
   return {
-    callsToday: nonNegativeNumber(callsRow?.cnt),
-    costUserToday: nonNegativeNumber(costUserRow?.cost),
-    costTotalToday: nonNegativeNumber(costTotalRow?.cost),
+    callsToday: nonNegativeNumber(userRow?.ai_calls),
+    costUserToday: nonNegativeNumber(userRow?.estimated_cost_usd),
+    costTotalToday: nonNegativeNumber(totalRow?.cost),
   };
 }
 

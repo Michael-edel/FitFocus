@@ -394,6 +394,11 @@ assertIncludes(
   'failures: failures.slice(0, 20)',
   'cleanup must expose bounded failure details',
 );
+assertIncludes(
+  accountCleanup,
+  'cleanupOldAiEvents(',
+  'scheduled cleanup must apply AI event retention',
+);
 
 const aiLimits = read('functions/api/_lib/ai_limits.ts');
 assertIncludes(
@@ -424,11 +429,78 @@ assertOrder(
   'AI rate controls must check exhausted daily quota before burst mutation',
 );
 
+const aiRequestHandler = read('functions/api/_lib/ai_request_handler.ts');
+const aiTelemetry = read('functions/api/_lib/ai_telemetry.ts');
+const aiBudgetGuard = read('functions/api/_lib/ai_budget_guard.ts');
 const aiEndpoint = [
   read('functions/api/ai.ts'),
-  read('functions/api/_lib/ai_request_handler.ts'),
+  aiRequestHandler,
   read('functions/api/_lib/ai_provider_request.ts'),
 ].join('\n');
+assertIncludes(
+  aiTelemetry,
+  'export const AI_TELEMETRY_FEATURES = [',
+  'AI telemetry must define server-owned feature dimensions',
+);
+assertIncludes(
+  aiTelemetry,
+  'value.length > AI_TELEMETRY_FEATURE_MAX_LENGTH',
+  'AI telemetry must reject oversized feature dimensions',
+);
+assertOrder(
+  aiRequestHandler,
+  'const parsedFeature = parseAiTelemetryFeature(requestedFeature)',
+  'const features = await loadFeatures',
+  'AI endpoint must validate feature labels before application or telemetry work',
+);
+const aiLimitRejectionStart = aiRequestHandler.indexOf('if (error instanceof AiLimitError');
+const aiLimitRejectionEnd = aiRequestHandler.indexOf('throw error;', aiLimitRejectionStart);
+assertIncludes(
+  aiRequestHandler,
+  'if (error instanceof AiLimitError',
+  'AI endpoint must retain the explicit rate-control rejection branch',
+);
+assertIncludes(
+  aiRequestHandler,
+  'throw error;',
+  'AI endpoint must continue surfacing unexpected rate-control failures',
+);
+const aiLimitRejection = aiRequestHandler.slice(aiLimitRejectionStart, aiLimitRejectionEnd);
+assertNotIncludes(
+  aiLimitRejection,
+  'logAiEvent(',
+  'AI rate-control rejections must not create detailed telemetry rows',
+);
+assertNotIncludes(
+  aiLimitRejection,
+  'logAiUsage(',
+  'AI rate-control rejections must not write KV telemetry',
+);
+assertIncludes(
+  aiTelemetry,
+  'COUNT(*) FROM ai_events WHERE user_id = ? AND ts >= ?',
+  'AI event writes must enforce a per-user daily detail budget atomically',
+);
+assertIncludes(
+  aiTelemetry,
+  'COUNT(*) FROM ai_events WHERE ts >= ?',
+  'AI event writes must enforce a global daily detail budget atomically',
+);
+assertIncludes(
+  aiTelemetry,
+  'INSERT INTO user_cost_daily',
+  'AI telemetry must preserve budget counters in bounded daily rollups',
+);
+assertIncludes(
+  aiBudgetGuard,
+  'FROM user_cost_daily WHERE user_id = ? AND day = ?',
+  'AI budget guard must read counters independently of capped detailed events',
+);
+assertIncludes(
+  aiBudgetGuard,
+  'AND NOT EXISTS (',
+  'AI budget guard must retain unrolled current-day event costs during rollout',
+);
 assertIncludes(
   aiEndpoint,
   'const ALLOWED_GEMINI_MODELS = new Set',
