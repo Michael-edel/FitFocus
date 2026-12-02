@@ -35,6 +35,16 @@ export type AiEventArgs = {
   isFallback?: boolean;
 };
 
+// Finite server-side telemetry dimensions; unknown client labels are not persisted.
+const AI_EVENT_FEATURES = new Set([
+  'ai', 'advice', 'coach_advice', 'personal_plan', 'weekly_menu', 'family_menu',
+  'family_menu_repair', 'foodphoto', 'foodphoto_enhanced', 'plateau', 'wis_text',
+]);
+
+export function aiTelemetryFeature(raw: unknown): string {
+  return typeof raw === 'string' && AI_EVENT_FEATURES.has(raw) ? raw : 'ai';
+}
+
 const EMPTY_USAGE_RECORD: UsageRecord = {
   count: 0, errorCount: 0, totalLatency: 0, totalBytesIn: 0, cacheHits: 0, lastStatus: 0, lastTs: 0,
 };
@@ -44,7 +54,7 @@ export async function logAiEvent(env: AiTelemetryEnv, args: AiEventArgs): Promis
   try {
     if (!env.DB) return;
     const baseValues = [
-      crypto.randomUUID(), args.userId, Date.now(), args.feature, args.status,
+      crypto.randomUUID(), args.userId, Date.now(), aiTelemetryFeature(args.feature), args.status,
       Math.max(0, Math.round(args.latencyMs)), args.safeMode ? 1 : 0, null, null, args.error || null,
     ];
     try {
@@ -80,7 +90,7 @@ export async function logAiUsage(
   if (!env.FITFOCUS_KV) return;
   try {
     const day = new Date().toISOString().slice(0, 10);
-    const key = `usage:${day}:${event.identity}:${event.feature}`;
+    const key = `usage:${day}:${event.identity}:${aiTelemetryFeature(event.feature)}`;
     const previousRaw = await env.FITFOCUS_KV.get(key);
     const previousParsed = typeof previousRaw === 'string' ? safeJsonParseObject(previousRaw) : null;
     const usage: UsageRecord = { ...EMPTY_USAGE_RECORD, ...(previousParsed ?? {}) };
