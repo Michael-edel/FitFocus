@@ -19,6 +19,7 @@ export type PushStatusRow = {
 };
 
 type CountRow = { count?: number };
+export const MAX_PUSH_SUBSCRIPTIONS = 10;
 
 export async function readPushStatus(input: {
   db: D1Database;
@@ -29,8 +30,8 @@ export async function readPushStatus(input: {
   now?: () => Date;
 }) {
   const { results } = await input.db
-    .prepare('SELECT id, device_label, user_agent, created_at, updated_at, last_sent_at, last_error, enabled FROM push_subscriptions WHERE user_id = ? ORDER BY updated_at DESC')
-    .bind(input.userId)
+    .prepare('SELECT id, device_label, user_agent, created_at, updated_at, last_sent_at, last_error, enabled FROM push_subscriptions WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?')
+    .bind(input.userId, MAX_PUSH_SUBSCRIPTIONS)
     .all<PushStatusRow>();
   const subscriptions = (results || []).map((row) => ({ ...row, enabled: Number(row.enabled || 0) === 1 }));
   const currentDeviceLabel = normalizePushDeviceLabel(null, input.userAgent);
@@ -69,13 +70,17 @@ export async function savePushSubscription(input: {
 }) {
   const timestamp = (input.now || nowMs)();
   const userAgent = mergePushUserAgentWithBrowserHint(input.userAgent, input.browserLabel);
-  await input.db.prepare(
+  const saved = await input.db.prepare(
     'INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, content_encoding, device_label, user_agent, created_at, updated_at, last_sent_at, last_error, enabled) ' +
-    'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 1) ' +
+    'SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 1 ' +
+    'WHERE EXISTS (SELECT 1 FROM push_subscriptions WHERE endpoint = ? AND user_id = ?) ' +
+    'OR NOT EXISTS (SELECT 1 FROM push_subscriptions WHERE user_id = ? LIMIT 1 OFFSET ?) ' +
     'ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, content_encoding = excluded.content_encoding, device_label = excluded.device_label, user_agent = excluded.user_agent, updated_at = excluded.updated_at, enabled = 1, last_error = NULL'
-  ).bind((input.id || uuid)(), input.userId, input.subscription.endpoint, input.subscription.p256dh, input.subscription.auth, input.subscription.contentEncoding, input.deviceLabel, userAgent, timestamp, timestamp).run();
+  ).bind((input.id || uuid)(), input.userId, input.subscription.endpoint, input.subscription.p256dh, input.subscription.auth, input.subscription.contentEncoding, input.deviceLabel, userAgent, timestamp, timestamp,
+    input.subscription.endpoint, input.userId, input.userId, MAX_PUSH_SUBSCRIPTIONS - 1).run();
+  if (Number((saved as { meta?: { changes?: number } }).meta?.changes) === 0) return { ok: false as const, error: 'PUSH_SUBSCRIPTION_LIMIT' };
   const { results } = await input.db.prepare('SELECT COUNT(1) AS count FROM push_subscriptions WHERE user_id = ? AND enabled = 1').bind(input.userId).all<CountRow>();
-  return { ok: true, count: Number(results?.[0]?.count || 0), deviceLabel: input.deviceLabel };
+  return { ok: true as const, count: Number(results?.[0]?.count || 0), deviceLabel: input.deviceLabel };
 }
 
 export async function removePushSubscription(input: { db: D1Database; userId: string; endpoint?: string; subscriptionId?: string }) {

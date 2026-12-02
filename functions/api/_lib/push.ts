@@ -81,7 +81,7 @@ export function normalizePushBrowserLabel(userAgent?: string | null, browserHint
 }
 
 export function mergePushUserAgentWithBrowserHint(userAgent?: string | null, browserLabel?: string | null) {
-  const ua = String(userAgent || "").trim();
+  const ua = String(userAgent || "").trim().slice(0, 512);
   const label = String(browserLabel || "").trim().slice(0, 120);
   if (!label) return ua;
   const normalizedLabel = label.replace(/\s+/g, "_");
@@ -94,7 +94,8 @@ export function parsePushSubscription(payload: PushSubscriptionPayload | null | 
   const p256dh = String(payload?.keys?.p256dh || "").trim();
   const auth = String(payload?.keys?.auth || "").trim();
   const contentEncoding = "aes128gcm";
-  if (!isAllowedPushEndpoint(endpoint) || !p256dh || !auth) return null;
+  if (endpoint.length > 2048 || !isAllowedPushEndpoint(endpoint)) return null;
+  if (!/^[A-Za-z0-9_-]{87}=?$/.test(p256dh) || !/^[A-Za-z0-9_-]{22}={0,2}$/.test(auth)) return null;
   return { endpoint, p256dh, auth, contentEncoding };
 }
 

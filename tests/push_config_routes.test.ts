@@ -344,7 +344,7 @@ describe('push runtime configuration routes', () => {
       },
       body: JSON.stringify({
         endpoint: 'https://fcm.googleapis.com/fcm/send/test-subscription',
-        keys: { p256dh: 'k', auth: 'a' },
+        keys: { p256dh: 'B' + 'A'.repeat(86), auth: 'A'.repeat(22) },
         browserLabel: 'Comet',
       }),
     });
