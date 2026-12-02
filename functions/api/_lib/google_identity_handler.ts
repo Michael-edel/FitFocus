@@ -15,8 +15,17 @@ async function safeResponseJson(response: Response): Promise<JsonObject> {
 }
 
 export async function handleGoogleIdentityPost({ request, env }: { request: Request; env: GoogleIdentityEnv }) {
+  // The current sign-in uses state-bound OAuth redirects. Legacy JSON clients
+  // may only create a session from the application origin.
+  if (request.headers.get("Origin") !== new URL(request.url).origin) {
+    return json({ error: "FORBIDDEN" }, 403);
+  }
+  const site = request.headers.get("Sec-Fetch-Site");
+  if (site && site !== "same-origin") return json({ error: "FORBIDDEN" }, 403);
+  const mediaType = request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase();
+  if (mediaType !== "application/json") return json({ error: "UNSUPPORTED_MEDIA_TYPE" }, 415);
   try {
-let body: JsonObject | null = null;
+    let body: JsonObject | null = null;
     try {
       body = await readJsonObjectRequest(request, SMALL_JSON_BODY_LIMIT_BYTES);
     } catch (err) {
