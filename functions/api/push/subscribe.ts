@@ -25,7 +25,7 @@ const handlePushSubscribePost: PagesFunction<Env> = async ({ request, env }) => 
     db: requireDB(env), userId: user.sub, subscription, deviceLabel,
     browserLabel: asOptionalString(payload?.browserLabel), userAgent: request.headers.get('user-agent'),
   });
-  return json(result, 200);
+  return json(result, result.ok ? 200 : 409);
 };
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {

@@ -116,7 +116,7 @@ export async function handleAiPost({ request, env }: { request: Request; env: En
     return jsonResponse({ error: { message: "Invalid JSON body" } }, 400);
   }
 
-  const feature = (typeof body?.feature === "string" && body.feature.trim()) ? body.feature.trim() : "ai";
+  const feature = (typeof body?.feature === "string" && body.feature.length <= 64 && body.feature.trim()) ? body.feature.trim() : "ai";
 
   const features = await loadFeatures(env, String(user.sub));
   const settings = await loadSettings(env);
@@ -140,7 +140,6 @@ export async function handleAiPost({ request, env }: { request: Request; env: En
   if (emergencyFallback) {
     const profile = await loadAiFallbackProfile(env.DB, String(user.sub));
     const fallback = buildAiFallback(feature, profile);
-    await logAiEvent(env, { userId: String(user.sub), feature, status: 200, latencyMs: 0, safeMode, requestJson: body, responseJson: fallback, error: null, model: "fallback_emergency", isFallback: true });
     return jsonResponse({ ...fallback, text: JSON.stringify(fallback) }, 200, { "X-FF-AI-Fallback": "1" });
   }
 
@@ -165,7 +164,6 @@ export async function handleAiPost({ request, env }: { request: Request; env: En
         // default: fallback
         const profile = await loadAiFallbackProfile(env.DB, String(user.sub));
         const fallback = buildAiFallback(feature, profile);
-        await logAiEvent(env, { userId: String(user.sub), feature, status: 200, latencyMs: 0, safeMode, requestJson: body, responseJson: fallback, error: null, model: "fallback_budget_guard", inputTokens: 0, outputTokens: 0, totalTokens: 0, estimatedCostUsd: 0, isFallback: true });
         return jsonV({ ok: true, data: fallback, fallback: true, limited: true, meta: { exceedCalls, exceedUserCost, exceedTotalCost } }, 200);
       }
     } catch {
@@ -183,7 +181,6 @@ export async function handleAiPost({ request, env }: { request: Request; env: En
   const identity = String(user?.sub || "");
 
   if (!apiKey) {
-    await logAiUsage(env, { identity, feature, status: 500, latency: Date.now() - startedAt, bytesIn: bodyText.length });
     return jsonResponse({ error: { code: "AI_UNAVAILABLE", message: "AI-сервис временно недоступен. Попробуйте позже." } }, 500);
   }
 
@@ -205,16 +202,7 @@ export async function handleAiPost({ request, env }: { request: Request; env: En
     if (error instanceof AiLimitError || (error instanceof Error && error.name === "AiLimitError")) {
       const aiError = error as AiLimitError;
       const status = Number(aiError.status || 429);
-      await logAiUsage(env, { identity, feature, status, latency: Date.now() - startedAt, bytesIn: bodyText.length });
-      await logAiEvent(env, {
-        userId: identity,
-        feature,
-        status,
-        latencyMs: Date.now() - startedAt,
-        safeMode,
-        requestJson: body,
-        error: aiError.code || "AI_LIMIT",
-      });
+      // A denied request must not enqueue telemetry or allocate additional storage.
       return jsonResponse({
         error: {
           code: aiError.code || "AI_LIMIT",
@@ -391,4 +379,3 @@ return new Response(JSON.stringify({ ...data, text: extractedText }), {
     },
   });
 }
-
