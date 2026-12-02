@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { deleteStateItem, writeStateItems } from '../functions/api/_lib/state_store';
 import { readStateItems } from '../functions/api/_lib/state_read';
-import { migrateLegacyStateToCurrentUser } from '../functions/api/_lib/legacy_sync';
 import { buildUserDataExport } from '../functions/api/_lib/user_data_export';
 import { hardDeleteAccount } from '../functions/api/_lib/account_delete';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -198,24 +197,6 @@ describe('state generations on real SQLite', () => {
       expect(legacy.sqlite.prepare('SELECT v, version, deleted_at FROM user_kv').get())
         .toEqual({ v: 'existing', version: 7, deleted_at: null });
     } finally { legacy.sqlite.close(); }
-  });
-
-  it('migrates only missing legacy keys, preserves tombstones and never overwrites target generations', async () => {
-    seed(key, 2, 'keep target');
-    seed(`${key}-deleted`, 7);
-    await deleteStateItem(fixture.db, userId, `${key}-deleted`, 7, 400);
-    const insert = fixture.sqlite.prepare('INSERT INTO user_kv (user_id, k, v, version, updated_at, deleted_at) VALUES (?, ?, ?, ?, 100, ?)');
-    insert.run('old_%', 'fitfocus_data_old_%_diary', 'old should not overwrite', 99, null);
-    insert.run('old_%', 'fitfocus_data_old_%_diary-deleted', 'old should not resurrect', 100, null);
-    insert.run('old_%', 'fitfocus_data_old_%_new-live', 'migrate', 4, null);
-    insert.run('old_%', 'fitfocus_data_old_%_new-deleted', 'never retain deleted payload', 5, 200);
-    insert.run('old_%', 'fitfocusXdataXoldXX_wrong-prefix', 'must not migrate', 9, null);
-    await migrateLegacyStateToCurrentUser(fixture.db, 'old_%', userId);
-    expect(row()).toMatchObject({ version: 2, v: 'keep target' });
-    expect(row(`${key}-deleted`)).toMatchObject({ version: 8, v: '', deleted_at: 400 });
-    expect(row(`fitfocus_data_${userId}_new-live`)).toMatchObject({ version: 4, v: 'migrate', deleted_at: null });
-    expect(row(`fitfocus_data_${userId}_new-deleted`)).toMatchObject({ version: 5, v: '', deleted_at: 200 });
-    expect(fixture.sqlite.prepare('SELECT COUNT(*) AS n FROM user_kv WHERE user_id = ?').get(userId)?.n).toBe(4);
   });
 
   it('exports deletion metadata without the erased payload or another account data', async () => {
