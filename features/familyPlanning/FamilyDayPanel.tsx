@@ -19,17 +19,17 @@ export function FamilyDayPanel({ controller: c }: { controller: FamilyPlanningCo
   };
   return <section className="fp-stack" aria-label="Меню семьи на день">
     <div className="fp-card">
-      <label className="fp-field" htmlFor="fp-menu-date">Дата меню<input id="fp-menu-date" type="date" value={c.drafts.date} disabled={!!c.busy}
+      <label className="fp-field" htmlFor="fp-menu-date">Дата меню<input id="fp-menu-date" type="date" value={c.drafts.date} disabled={!!c.busy || c.selectionSaving}
         onChange={event => c.changeDate(event.target.value)} /></label>
       {c.staleRoster && <p className="fp-note" role="status">Профили или состав семьи изменились после подтверждения этого меню. Пересоберите меню перед готовкой; прежняя версия не проверена по новым ограничениям.</p>}
       {!c.owner && <p className="fp-muted">Меню и участие меняет организатор. Вы можете настроить свой профиль и отмечать покупки.</p>}
       {c.owner && c.selectionRecovery && <div className="fp-note"><p>Прежний выбор на {c.selectionRecovery.date} сохранён отдельно. В редакторе показано сохранённое меню; прежний выбор можно вернуть как черновик.</p>
-        <button type="button" disabled={!!c.busy} onClick={c.restoreSelectionRecovery}>Восстановить прежний черновик</button></div>}
+        <button type="button" disabled={!!c.busy || c.selectionSaving} onClick={c.restoreSelectionRecovery}>Восстановить прежний черновик</button></div>}
       {c.owner && <details open={!menu || undefined}><summary>Кто ест и какие порции</summary>
         <p className="fp-muted">Порции задаются вручную. Цель и возраст не меняют их автоматически.</p>
         {(['breakfast', 'lunch', 'dinner', 'snack'] as const).map(slot => {
           const selection = selected.find(item => item.slot === slot);
-          return <fieldset key={slot}><legend>{MEAL_LABELS[slot]}</legend>
+          return <fieldset key={slot} disabled={c.selectionSaving}><legend>{MEAL_LABELS[slot]}</legend>
             <label className="fp-option"><input type="checkbox" checked={!!selection} onChange={event => {
               c.changeSelections(event.target.checked ? [...selected, { slot, participantShares: Object.fromEntries(participants.map(person => [person.id, 1 as PortionShare])) }]
                 : selected.filter(item => item.slot !== slot));
@@ -59,17 +59,17 @@ export function FamilyDayPanel({ controller: c }: { controller: FamilyPlanningCo
       if (!recipe) return null;
       const totalShares = Object.values(meal.participantShares).reduce<number>((sum, share) => sum + share, 0);
       return <article className="fp-card" key={meal.id}><p className="fp-eyebrow">{MEAL_LABELS[meal.slot]}</p><h2>{recipe.title}</h2>
+        {c.owner && <details><summary>{meal.slot === 'dinner' ? 'Заменить ужин' : `Заменить ${MEAL_LABELS[meal.slot].toLowerCase()}`}</summary>
+          <p className="fp-muted">Строгие ограничения проверяются сервером. Остальные приёмы и купленные продукты сохранятся.</p>
+          <div className="fp-stack">{getFamilyRecipesForSlot(meal.slot).filter(item => item.recipeId !== recipe.recipeId).map(item =>
+            <button key={item.recipeId} type="button" disabled={c.commitBlocked} onClick={() => void c.preview(menuSelections(c).map(selection => selection.slot === meal.slot ? { ...selection, recipeId: item.recipeId } : selection))}>{item.title}</button>)}</div>
+        </details>}
         {!totalShares && <p className="fp-note">В этом приёме никто не участвует.</p>}
         <ul className="fp-portions">{Object.entries(meal.participantShares).map(([id, share]) => <li key={id}><strong>{participants.find(person => person.id === id)?.displayName ?? 'Участник семьи'}</strong>
           <span>{prettyQuantity(share)} базовой порции{recipe.output ? ` · ${recipe.output.basis === 'estimate' ? '≈ ' : ''}${prettyQuantity(recipe.output.grams * share)} г готового блюда` : ''}</span></li>)}</ul>
         {recipe.output && <p className="fp-muted">Выход готового блюда: {recipe.output.basis === 'estimate' ? 'приблизительный' : 'измеренный'}. Количество сырья указано отдельно.</p>}
         <details><summary>Ингредиенты на всех — до приготовления</summary><ul className="fp-ingredients">{recipe.ingredients.map(item => <li key={`${item.ingredientId}:${item.unit}`}>
           <span>{FAMILY_INGREDIENTS.find(ingredient => ingredient.id === item.ingredientId)?.name ?? 'Продукт'}</span><strong>{prettyQuantity(item.quantity * totalShares)} {UNIT_LABELS[item.unit]}</strong></li>)}</ul></details>
-        {c.owner && <details><summary>{meal.slot === 'dinner' ? 'Заменить ужин' : `Заменить ${MEAL_LABELS[meal.slot].toLowerCase()}`}</summary>
-          <p className="fp-muted">Строгие ограничения проверяются сервером. Остальные приёмы и купленные продукты сохранятся.</p>
-          <div className="fp-stack">{getFamilyRecipesForSlot(meal.slot).filter(item => item.recipeId !== recipe.recipeId).map(item =>
-            <button key={item.recipeId} type="button" disabled={c.commitBlocked} onClick={() => void c.preview(menuSelections(c).map(selection => selection.slot === meal.slot ? { ...selection, recipeId: item.recipeId } : selection))}>{item.title}</button>)}</div>
-        </details>}
         {c.owner && <details><summary>Изменить участие в этом приёме</summary>
           <div className="fp-stack">{participants.map(person => <label className="fp-option" key={person.id}><input type="checkbox" checked={meal.participantShares[person.id] !== undefined}
             disabled={c.commitBlocked} onChange={event => { const shares = { ...meal.participantShares };

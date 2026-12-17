@@ -128,7 +128,9 @@ test('day participation includes loaded members and preserves an explicit owner-
   const memberChoice = breakfast.getByRole('checkbox', { name: 'Member Two', exact: true });
   await expect(memberChoice).toBeChecked();
   await expect(breakfast.getByRole('checkbox', { name: 'E2E User', exact: true })).toBeChecked();
-  await memberChoice.uncheck();
+  await memberChoice.click();
+  // The changed value acknowledges the guarded write, not an optimistic toggle.
+  await expect(memberChoice).not.toBeChecked();
   await page.reload();
   await page.getByText('Кто ест и какие порции', { exact: true }).click();
   await expect(page.getByRole('group', { name: 'Завтрак', exact: true }).getByRole('checkbox', { name: 'Member Two', exact: true })).not.toBeChecked();

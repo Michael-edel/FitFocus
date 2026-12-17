@@ -90,6 +90,13 @@ function snapshotMenu(value: string | undefined): FamilyWeeklyMenu | undefined {
   } catch { return undefined; }
 }
 
+export function todayPlanFromResponse(data: unknown, familyId: string, date: string): PlannedFamilyMenu | null {
+  if (!isRecord(data) || !isFamilyMenuSnapshot(data.snapshot) || data.snapshot.familyId !== familyId || data.snapshot.weekStart !== date) {
+    throw new Error('Не удалось проверить дату и версию меню.');
+  }
+  return isFamilyPlanningMenu(data.snapshot.menu, date) ? data.snapshot.menu : null;
+}
+
 export function restoredDaySelections(menu: FamilyWeeklyMenu | null, date: string, roster: FamilyRoster,
   userDraft?: FamilyMealSelection[]): FamilyMealSelection[] {
   if (userDraft !== undefined) return userDraft;
@@ -127,6 +134,7 @@ export function useFamilyPlanning(options: FamilyPlanningOptions) {
   const [draftNotice, setDraftNotice] = useState('');
   const [selectionRecovery, setSelectionRecovery] = useState<SelectionRecovery | null>(null);
   const [cacheReady, setCacheReady] = useState(false);
+  const [selectionSaving, setSelectionSaving] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -150,6 +158,8 @@ export function useFamilyPlanning(options: FamilyPlanningOptions) {
   // Defaults and restored accepted selections are not user intent. Even an explicitly
   // empty selection is intent and must survive refresh and late HTTP/ACK responses.
   const selectionDraft = useRef(false);
+  const selectionSave = useRef<{ scope: FamilyActionScope } | null>(null);
+  const selectionWriteRevision = useRef(0);
   const draftFamilyId = useRef<string | null>(null);
   const cacheKey = `fitfocus.family-planning.draft.v1:${ownerKey}`;
 
@@ -185,6 +195,26 @@ export function useFamilyPlanning(options: FamilyPlanningOptions) {
     }
     return result.body;
   }, []);
+
+  // Read-only: Today has its own date; never repoint the editor repository or its drafts.
+  const readToday = useCallback(async (date: string, signal: AbortSignal) => {
+    const target = familyRef.current;
+    if (!loginGuard || !target || !validDate(date) || signal.aborted) throw new Error('Семейное меню сейчас недоступно.');
+    const attempt = scope.begin('today-date');
+    if (!attempt) throw new Error('Семейное меню сейчас недоступно.');
+    const abort = () => attempt.controller.abort();
+    signal.addEventListener('abort', abort, { once: true });
+    const isCurrentSession = () => !signal.aborted && attempt.isCurrent() && familyRef.current?.id === target.id;
+    try {
+      const data = await request({ guard: loginGuard, controller: attempt.controller, isCurrentSession, outbox },
+        `/api/family/menu/state?familyId=${encodeURIComponent(target.id)}&week=${encodeURIComponent(date)}`);
+      if (!isCurrentSession()) throw new Error('Семейное меню сейчас недоступно.');
+      return todayPlanFromResponse(data, target.id, date);
+    } finally {
+      signal.removeEventListener('abort', abort);
+      attempt.finish();
+    }
+  }, [loginGuard, outbox, request, scope]);
 
   const observeDelivery = useCallback(async (repository: FamilyMenuRepository) => {
     if (!loginGuard || !scope.isCurrent()) return;
@@ -310,16 +340,23 @@ export function useFamilyPlanning(options: FamilyPlanningOptions) {
       window.removeEventListener('pagehide', hide); window.removeEventListener('pageshow', show); };
   }, [scope]);
 
+  const writeDraftCache = useCallback((drafts: PlanningDrafts, explicitSelection: boolean, recovery: SelectionRecovery | null) => {
+    sessionStorage.setItem(cacheKey, JSON.stringify({ version: 1, familyId: familyRef.current?.id ?? draftFamilyId.current,
+      selectionDraft: explicitSelection, selectionRecovery: recovery, drafts }));
+  }, [cacheKey]);
+
   useEffect(() => {
-    if (!cacheReady || !loginGuard) return;
+    if (!cacheReady || !loginGuard || selectionSave.current?.scope === scope) return;
     let cancelled = false;
+    const writeRevision = selectionWriteRevision.current;
+    const isLatest = () => !cancelled && writeRevision === selectionWriteRevision.current && draftsRef.current === drafts && scope.isCurrent();
     void outbox.isReadSessionCurrent(loginGuard).then(current => {
-      if (!current || cancelled || !scope.isCurrent()) return;
-      try { sessionStorage.setItem(cacheKey, JSON.stringify({ version: 1, familyId: familyRef.current?.id ?? draftFamilyId.current, selectionDraft: selectionDraft.current, selectionRecovery, drafts })); setDraftNotice('Черновики сохранены в этой вкладке.'); }
+      if (!current || !isLatest()) return;
+      try { writeDraftCache(drafts, selectionDraft.current, selectionRecovery); setDraftNotice('Черновики сохранены в этой вкладке.'); }
       catch { setDraftNotice('Не удалось сохранить черновик на устройстве. Не закрывайте вкладку.'); }
-    }).catch(() => { if (!cancelled && scope.isCurrent()) setDraftNotice('Не удалось проверить сохранение черновика. Не закрывайте вкладку.'); });
+    }).catch(() => { if (isLatest()) setDraftNotice('Не удалось проверить сохранение черновика. Не закрывайте вкладку.'); });
     return () => { cancelled = true; };
-  }, [cacheKey, cacheReady, drafts, selectionRecovery, loginGuard, outbox, scope]);
+  }, [cacheReady, drafts, selectionRecovery, loginGuard, outbox, scope, writeDraftCache]);
 
   useEffect(() => {
     let running = false;
@@ -338,7 +375,7 @@ export function useFamilyPlanning(options: FamilyPlanningOptions) {
   const currentPlan = published && isFamilyPlanningMenu(published, drafts.date) ? published : null;
   const shownMenu = candidate?.menu ?? currentPlan;
   const staleRoster = !!currentPlan && !!roster && currentPlan.planningV1.rosterVersion !== roster.rosterVersion;
-  const commitBlocked = !!busy || ['loading', 'local', 'sending', 'conflict', 'error'].includes(delivery.kind);
+  const commitBlocked = !!busy || selectionSaving || ['loading', 'local', 'sending', 'conflict', 'error'].includes(delivery.kind);
 
   const updateDrafts = useCallback((update: (previous: PlanningDrafts) => PlanningDrafts) => {
     if (!scope.isCurrent()) return;
@@ -421,21 +458,51 @@ export function useFamilyPlanning(options: FamilyPlanningOptions) {
     });
   };
   const changeDate = (date: string) => {
-    if (!validDate(date) || busyRef.current) return;
+    if (!validDate(date) || busyRef.current || selectionSave.current?.scope === scope) return;
     setCandidate(null); candidateRef.current = null;
     updateDrafts(previous => ({ ...previous, date, selectionDate: date, selections: [] }));
     selectionDraft.current = false;
     if (familyRef.current) void run('Загрузка дня', session => loadDay(session, familyRef.current!, date));
   };
-  const changeSelections = (selections: FamilyMealSelection[]) => {
-    setCandidate(null); candidateRef.current = null;
-    updateDrafts(previous => ({ ...previous, selections, selectionDate: previous.date }));
+  const changeSelections = async (selections: FamilyMealSelection[], restore = false) => {
+    const familyId = familyRef.current?.id, date = draftsRef.current.date;
+    if (!loginGuard || !cacheReady || !scope.isCurrent() || !familyId || selectionSave.current?.scope === scope) return;
+    const attempt = scope.begin('selection-draft'); if (!attempt) return;
+    const save = { scope };
+    selectionSave.current = save;
+    selectionWriteRevision.current += 1;
+    setSelectionSaving(true);
+    setDraftNotice('Сохраняем выбор участников…');
+    try {
+      const current = await outbox.isReadSessionCurrent(loginGuard);
+      if (!attempt.isCurrent() || selectionSave.current !== save || familyRef.current?.id !== familyId || draftsRef.current.date !== date) return;
+      if (!current) {
+        setDraftNotice('Выбор участников не изменён: проверьте вход и повторите.');
+        return;
+      }
+      // A displayed change is an acknowledgement. Persist the exact guarded
+      // intent first, so a reload after the checkbox updates cannot lose it.
+      const next = { ...draftsRef.current, selections, selectionDate: date };
+      writeDraftCache(next, true, restore ? null : selectionRecovery);
+      setCandidate(null); candidateRef.current = null;
+      updateDrafts(() => next);
+      if (restore) setSelectionRecovery(null);
+      setDraftNotice('Выбор участников сохранён в этой вкладке.');
+    } catch {
+      if (attempt.isCurrent() && selectionSave.current === save) setDraftNotice('Выбор участников не изменён: не удалось сохранить черновик. Повторите.');
+    } finally {
+      attempt.finish();
+      if (selectionSave.current === save) {
+        selectionSave.current = null;
+        setSelectionSaving(false);
+      }
+    }
   };
   const restoreSelectionRecovery = () => {
-    if (!selectionRecovery || busyRef.current || !scope.isCurrent() || familyRef.current?.id !== selectionRecovery.familyId) return;
+    if (!selectionRecovery || busyRef.current || !scope.isCurrent() || selectionSave.current?.scope === scope
+      || familyRef.current?.id !== selectionRecovery.familyId) return;
     if (draftsRef.current.date !== selectionRecovery.date) changeDate(selectionRecovery.date);
-    changeSelections(structuredClone(selectionRecovery.selections));
-    setSelectionRecovery(null);
+    void changeSelections(structuredClone(selectionRecovery.selections), true);
   };
 
   const preview = (selections = draftsRef.current.selections) => run('Подготовка меню', async session => {
@@ -566,7 +633,7 @@ export function useFamilyPlanning(options: FamilyPlanningOptions) {
   return { family, roster, owner, published, currentPlan, shownMenu, candidate, delivery: previewDelivery(delivery, !!candidate), busy, error, fieldErrors,
     drafts, draftNotice, profileNotice, inviteCode, archives, archiveOpen, setArchiveOpen, staleRoster, commitBlocked,
     selectionRecovery: selectionRecovery?.familyId === family?.id ? selectionRecovery : null, restoreSelectionRecovery,
-    refresh, create, join, invite, editProfile, saveProfile, patchProfile, updateDrafts, changeDate, changeSelections,
+    readToday, refresh, create, join, invite, editProfile, saveProfile, patchProfile, updateDrafts, changeDate, changeSelections, selectionSaving,
     preview, confirm, setPurchased, setManualPurchased, addManual, removeManual, sync, openArchive, acceptServer, exportLocal,
     closeProfile: () => updateDrafts(previous => ({ ...previous, profileOpen: false })),
     discardProfile: () => { updateDrafts(previous => ({ ...previous, profile: null, profileOpen: false, profileDirty: false })); setFieldErrors({}); setProfileNotice('Черновик отменён. Сохранённый профиль не изменён.'); },

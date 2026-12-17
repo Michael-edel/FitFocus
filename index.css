@@ -67,8 +67,15 @@ body { font-family: 'Inter', sans-serif; }
 }
 
 /* Keep active navigation labels readable on the light theme surface. */
-:root[data-ff-theme="light"] .ff-navigation .ff-navigation-active {
+:root[data-ff-theme="light"] .ff-navigation .ff-navigation-active,
+:root[data-ff-theme="light"] .ff-navigation-menu .ff-navigation-active {
   color: #4f46e5;
+}
+
+.ff-navigation button:focus-visible,
+.ff-navigation-menu button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 
 /* Inputs & placeholders */

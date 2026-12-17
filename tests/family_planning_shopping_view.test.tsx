@@ -24,12 +24,19 @@ describe('family shopping visible quantities', () => {
     expect(markup).not.toContain('checked=""');
     expect(JSON.stringify(projection)).toBe(before);
   });
-  it('keeps actual purchases when recalculated need is zero, including their units', () => {
+  it('keeps past purchases visible, with explicit correction instead of the quick checkbox', () => {
     const markup = renderShopping({ items: [item('Уже куплено', 0, 75.5)], manualItems: [] });
     expect(markup).toContain('Уже куплено');
-    expect(markup).toContain('checked=""');
+    expect(markup).not.toContain('type="checkbox"');
     expect(markup).toContain('Куплено 75,5 г');
     expect(markup).toContain('в текущем меню не требуется');
+    expect(markup).toContain('<summary>Исправить количество</summary>');
+    expect(markup).toContain('value="75.5"');
+  });
+  it('retains the quick checkbox for an item still in the menu', () => {
+    const markup = renderShopping({ items: [item('В текущем меню', 100, 100)], manualItems: [] });
+    expect(markup).toContain('type="checkbox" checked=""');
+    expect(markup).toContain('<summary>Куплено другое количество</summary>');
   });
   it('preserves exact partial purchases and recomputed remainder', () => {
     const markup = renderShopping({ items: [item('Частично', 200.5, 75.25)], manualItems: [] });
