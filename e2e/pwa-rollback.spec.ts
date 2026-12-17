@@ -149,7 +149,9 @@ for (const status of ['pending', 'conflicted'] as const) test(`compatible artifa
     const before = await markers(page, true); expect(before.fence?.revision).toBeGreaterThan(0);
     await navigate(page, 'Меню семьи');
     await openParticipation(page);
-    await page.getByRole('checkbox', { name: 'Готовим завтрак', exact: true }).uncheck();
+    const breakfast = page.getByRole('checkbox', { name: 'Готовим завтрак', exact: true });
+    await breakfast.click();
+    await expect(breakfast).not.toBeChecked();
     await expect.poll(async () => (await selectionCache(page))?.value.selectionDraft).toBe(true);
     await expect.poll(async () => (await selectionCache(page))?.value.drafts.selections).toEqual([]);
     const selectedDate = (await selectionCache(page))!.value.drafts.date as string;

@@ -19,17 +19,17 @@ export function FamilyDayPanel({ controller: c }: { controller: FamilyPlanningCo
   };
   return <section className="fp-stack" aria-label="Меню семьи на день">
     <div className="fp-card">
-      <label className="fp-field" htmlFor="fp-menu-date">Дата меню<input id="fp-menu-date" type="date" value={c.drafts.date} disabled={!!c.busy}
+      <label className="fp-field" htmlFor="fp-menu-date">Дата меню<input id="fp-menu-date" type="date" value={c.drafts.date} disabled={!!c.busy || c.selectionSaving}
         onChange={event => c.changeDate(event.target.value)} /></label>
       {c.staleRoster && <p className="fp-note" role="status">Профили или состав семьи изменились после подтверждения этого меню. Пересоберите меню перед готовкой; прежняя версия не проверена по новым ограничениям.</p>}
       {!c.owner && <p className="fp-muted">Меню и участие меняет организатор. Вы можете настроить свой профиль и отмечать покупки.</p>}
       {c.owner && c.selectionRecovery && <div className="fp-note"><p>Прежний выбор на {c.selectionRecovery.date} сохранён отдельно. В редакторе показано сохранённое меню; прежний выбор можно вернуть как черновик.</p>
-        <button type="button" disabled={!!c.busy} onClick={c.restoreSelectionRecovery}>Восстановить прежний черновик</button></div>}
+        <button type="button" disabled={!!c.busy || c.selectionSaving} onClick={c.restoreSelectionRecovery}>Восстановить прежний черновик</button></div>}
       {c.owner && <details open={!menu || undefined}><summary>Кто ест и какие порции</summary>
         <p className="fp-muted">Порции задаются вручную. Цель и возраст не меняют их автоматически.</p>
         {(['breakfast', 'lunch', 'dinner', 'snack'] as const).map(slot => {
           const selection = selected.find(item => item.slot === slot);
-          return <fieldset key={slot}><legend>{MEAL_LABELS[slot]}</legend>
+          return <fieldset key={slot} disabled={c.selectionSaving}><legend>{MEAL_LABELS[slot]}</legend>
             <label className="fp-option"><input type="checkbox" checked={!!selection} onChange={event => {
               c.changeSelections(event.target.checked ? [...selected, { slot, participantShares: Object.fromEntries(participants.map(person => [person.id, 1 as PortionShare])) }]
                 : selected.filter(item => item.slot !== slot));
