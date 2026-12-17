@@ -90,6 +90,13 @@ function snapshotMenu(value: string | undefined): FamilyWeeklyMenu | undefined {
   } catch { return undefined; }
 }
 
+export function todayPlanFromResponse(data: unknown, familyId: string, date: string): PlannedFamilyMenu | null {
+  if (!isRecord(data) || !isFamilyMenuSnapshot(data.snapshot) || data.snapshot.familyId !== familyId || data.snapshot.weekStart !== date) {
+    throw new Error('Не удалось проверить дату и версию меню.');
+  }
+  return isFamilyPlanningMenu(data.snapshot.menu, date) ? data.snapshot.menu : null;
+}
+
 export function restoredDaySelections(menu: FamilyWeeklyMenu | null, date: string, roster: FamilyRoster,
   userDraft?: FamilyMealSelection[]): FamilyMealSelection[] {
   if (userDraft !== undefined) return userDraft;
@@ -185,6 +192,26 @@ export function useFamilyPlanning(options: FamilyPlanningOptions) {
     }
     return result.body;
   }, []);
+
+  // Read-only: Today has its own date; never repoint the editor repository or its drafts.
+  const readToday = useCallback(async (date: string, signal: AbortSignal) => {
+    const target = familyRef.current;
+    if (!loginGuard || !target || !validDate(date) || signal.aborted) throw new Error('Семейное меню сейчас недоступно.');
+    const attempt = scope.begin('today-date');
+    if (!attempt) throw new Error('Семейное меню сейчас недоступно.');
+    const abort = () => attempt.controller.abort();
+    signal.addEventListener('abort', abort, { once: true });
+    const isCurrentSession = () => !signal.aborted && attempt.isCurrent() && familyRef.current?.id === target.id;
+    try {
+      const data = await request({ guard: loginGuard, controller: attempt.controller, isCurrentSession, outbox },
+        `/api/family/menu/state?familyId=${encodeURIComponent(target.id)}&week=${encodeURIComponent(date)}`);
+      if (!isCurrentSession()) throw new Error('Семейное меню сейчас недоступно.');
+      return todayPlanFromResponse(data, target.id, date);
+    } finally {
+      signal.removeEventListener('abort', abort);
+      attempt.finish();
+    }
+  }, [loginGuard, outbox, request, scope]);
 
   const observeDelivery = useCallback(async (repository: FamilyMenuRepository) => {
     if (!loginGuard || !scope.isCurrent()) return;
@@ -566,7 +593,7 @@ export function useFamilyPlanning(options: FamilyPlanningOptions) {
   return { family, roster, owner, published, currentPlan, shownMenu, candidate, delivery: previewDelivery(delivery, !!candidate), busy, error, fieldErrors,
     drafts, draftNotice, profileNotice, inviteCode, archives, archiveOpen, setArchiveOpen, staleRoster, commitBlocked,
     selectionRecovery: selectionRecovery?.familyId === family?.id ? selectionRecovery : null, restoreSelectionRecovery,
-    refresh, create, join, invite, editProfile, saveProfile, patchProfile, updateDrafts, changeDate, changeSelections,
+    readToday, refresh, create, join, invite, editProfile, saveProfile, patchProfile, updateDrafts, changeDate, changeSelections,
     preview, confirm, setPurchased, setManualPurchased, addManual, removeManual, sync, openArchive, acceptServer, exportLocal,
     closeProfile: () => updateDrafts(previous => ({ ...previous, profileOpen: false })),
     discardProfile: () => { updateDrafts(previous => ({ ...previous, profile: null, profileOpen: false, profileDirty: false })); setFieldErrors({}); setProfileNotice('Черновик отменён. Сохранённый профиль не изменён.'); },

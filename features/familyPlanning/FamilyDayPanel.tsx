@@ -59,17 +59,17 @@ export function FamilyDayPanel({ controller: c }: { controller: FamilyPlanningCo
       if (!recipe) return null;
       const totalShares = Object.values(meal.participantShares).reduce<number>((sum, share) => sum + share, 0);
       return <article className="fp-card" key={meal.id}><p className="fp-eyebrow">{MEAL_LABELS[meal.slot]}</p><h2>{recipe.title}</h2>
+        {c.owner && <details><summary>{meal.slot === 'dinner' ? 'Заменить ужин' : `Заменить ${MEAL_LABELS[meal.slot].toLowerCase()}`}</summary>
+          <p className="fp-muted">Строгие ограничения проверяются сервером. Остальные приёмы и купленные продукты сохранятся.</p>
+          <div className="fp-stack">{getFamilyRecipesForSlot(meal.slot).filter(item => item.recipeId !== recipe.recipeId).map(item =>
+            <button key={item.recipeId} type="button" disabled={c.commitBlocked} onClick={() => void c.preview(menuSelections(c).map(selection => selection.slot === meal.slot ? { ...selection, recipeId: item.recipeId } : selection))}>{item.title}</button>)}</div>
+        </details>}
         {!totalShares && <p className="fp-note">В этом приёме никто не участвует.</p>}
         <ul className="fp-portions">{Object.entries(meal.participantShares).map(([id, share]) => <li key={id}><strong>{participants.find(person => person.id === id)?.displayName ?? 'Участник семьи'}</strong>
           <span>{prettyQuantity(share)} базовой порции{recipe.output ? ` · ${recipe.output.basis === 'estimate' ? '≈ ' : ''}${prettyQuantity(recipe.output.grams * share)} г готового блюда` : ''}</span></li>)}</ul>
         {recipe.output && <p className="fp-muted">Выход готового блюда: {recipe.output.basis === 'estimate' ? 'приблизительный' : 'измеренный'}. Количество сырья указано отдельно.</p>}
         <details><summary>Ингредиенты на всех — до приготовления</summary><ul className="fp-ingredients">{recipe.ingredients.map(item => <li key={`${item.ingredientId}:${item.unit}`}>
           <span>{FAMILY_INGREDIENTS.find(ingredient => ingredient.id === item.ingredientId)?.name ?? 'Продукт'}</span><strong>{prettyQuantity(item.quantity * totalShares)} {UNIT_LABELS[item.unit]}</strong></li>)}</ul></details>
-        {c.owner && <details><summary>{meal.slot === 'dinner' ? 'Заменить ужин' : `Заменить ${MEAL_LABELS[meal.slot].toLowerCase()}`}</summary>
-          <p className="fp-muted">Строгие ограничения проверяются сервером. Остальные приёмы и купленные продукты сохранятся.</p>
-          <div className="fp-stack">{getFamilyRecipesForSlot(meal.slot).filter(item => item.recipeId !== recipe.recipeId).map(item =>
-            <button key={item.recipeId} type="button" disabled={c.commitBlocked} onClick={() => void c.preview(menuSelections(c).map(selection => selection.slot === meal.slot ? { ...selection, recipeId: item.recipeId } : selection))}>{item.title}</button>)}</div>
-        </details>}
         {c.owner && <details><summary>Изменить участие в этом приёме</summary>
           <div className="fp-stack">{participants.map(person => <label className="fp-option" key={person.id}><input type="checkbox" checked={meal.participantShares[person.id] !== undefined}
             disabled={c.commitBlocked} onChange={event => { const shares = { ...meal.participantShares };
