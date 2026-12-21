@@ -29,30 +29,6 @@ export async function loadActivePlan(db: D1Database, userId: string): Promise<Ac
   }
 }
 
-export async function loadActivePlanByEmail(db: D1Database, email: string): Promise<ActivePlan> {
-  const normalized = String(email || "").trim().toLowerCase();
-  if (!db || !normalized) return "free";
-  try {
-    const now = nowMs();
-    const row = await db
-      .prepare(
-        `SELECT s.plan
-         FROM subscriptions s
-         JOIN users u ON u.id = s.user_id
-         WHERE lower(u.email) = ?
-           AND s.status IN ('active', 'trialing')
-           AND (s.current_period_end IS NULL OR s.current_period_end > ?)
-         ORDER BY s.updated_at DESC
-         LIMIT 1`
-      )
-      .bind(normalized, now)
-      .first<{ plan?: string }>();
-    return normalizePlan(row?.plan);
-  } catch {
-    return "free";
-  }
-}
-
 export async function requireFamilyPlan(db: D1Database, userId: string): Promise<ActivePlan> {
   const plan = await loadActivePlan(db, userId);
   if (plan !== "family") throw new Error("PLAN_REQUIRED_FAMILY");
