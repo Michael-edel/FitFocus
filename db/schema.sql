@@ -564,3 +564,71 @@ CREATE TABLE IF NOT EXISTS stripe_subscriptions (
 
 CREATE INDEX IF NOT EXISTS idx_stripe_subscriptions_user_id ON stripe_subscriptions(user_id);
 CREATE INDEX IF NOT EXISTS idx_stripe_subscriptions_customer_id ON stripe_subscriptions(stripe_customer_id);
+
+-- Add write limits without deleting or rewriting existing menu history.
+CREATE TRIGGER personal_menu_projection_limits_insert
+BEFORE INSERT ON personal_menu_projections
+BEGIN
+  SELECT CASE WHEN (length(CAST(NEW.items_json AS BLOB)) > 65536 OR CASE WHEN json_valid(NEW.items_json) THEN json_array_length(NEW.items_json) ELSE 0 END > 500)
+    AND NOT EXISTS (SELECT 1 FROM personal_menu_projections WHERE user_id=NEW.user_id
+      AND week_start=NEW.week_start AND items_json=NEW.items_json)
+    THEN RAISE(ABORT, 'MENU_STORAGE_LIMIT') END;
+  SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM personal_menu_projections WHERE user_id=NEW.user_id AND week_start=NEW.week_start)
+    AND EXISTS (SELECT 1 FROM personal_menu_projections WHERE user_id=NEW.user_id LIMIT 1 OFFSET 259)
+    THEN RAISE(ABORT, 'MENU_STORAGE_LIMIT') END;
+END;
+
+CREATE TRIGGER personal_menu_projection_limits_update
+BEFORE UPDATE OF items_json ON personal_menu_projections
+WHEN NEW.items_json <> OLD.items_json
+BEGIN
+  SELECT CASE WHEN length(CAST(NEW.items_json AS BLOB)) > 65536 OR CASE WHEN json_valid(NEW.items_json) THEN json_array_length(NEW.items_json) ELSE 0 END > 500
+    THEN RAISE(ABORT, 'MENU_STORAGE_LIMIT') END;
+END;
+
+CREATE TRIGGER family_menu_generation_limits_insert
+BEFORE INSERT ON family_menu_generations
+BEGIN
+  SELECT CASE WHEN length(CAST(NEW.menu_json AS BLOB)) > 131072
+    AND NOT EXISTS (SELECT 1 FROM family_menu_generations WHERE family_id=NEW.family_id
+      AND week_start=NEW.week_start AND menu_json=NEW.menu_json)
+    THEN RAISE(ABORT, 'MENU_STORAGE_LIMIT') END;
+  SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM family_menu_generations WHERE family_id=NEW.family_id AND week_start=NEW.week_start)
+    AND (EXISTS (SELECT 1 FROM family_menu_generations WHERE family_id=NEW.family_id LIMIT 1 OFFSET 259)
+      OR EXISTS (SELECT 1 FROM family_menu_generations WHERE created_by_user_id=NEW.created_by_user_id LIMIT 1 OFFSET 519))
+    THEN RAISE(ABORT, 'MENU_STORAGE_LIMIT') END;
+END;
+
+CREATE TRIGGER family_menu_generation_limits_update
+BEFORE UPDATE OF menu_json, created_by_user_id ON family_menu_generations
+BEGIN
+  SELECT CASE WHEN NEW.menu_json <> OLD.menu_json AND length(CAST(NEW.menu_json AS BLOB)) > 131072
+    THEN RAISE(ABORT, 'MENU_STORAGE_LIMIT') END;
+  SELECT CASE WHEN NEW.created_by_user_id <> OLD.created_by_user_id
+    AND EXISTS (SELECT 1 FROM family_menu_generations WHERE created_by_user_id=NEW.created_by_user_id LIMIT 1 OFFSET 519)
+    THEN RAISE(ABORT, 'MENU_STORAGE_LIMIT') END;
+END;
+
+-- Bound new support writes while retaining existing tickets and messages.
+CREATE INDEX idx_support_feedback_user_created ON support_feedback(user_id, created_at);
+CREATE INDEX idx_support_messages_author_created ON support_feedback_messages(author_user_id, created_at)
+  WHERE author_role = 'user';
+
+CREATE TRIGGER support_user_ticket_limits_insert
+BEFORE INSERT ON support_feedback
+BEGIN
+  SELECT CASE WHEN EXISTS (SELECT 1 FROM support_feedback WHERE user_id=NEW.user_id LIMIT 1 OFFSET 119)
+    OR EXISTS (SELECT 1 FROM support_feedback WHERE user_id=NEW.user_id AND created_at >= NEW.created_at - 86400000 LIMIT 1 OFFSET 3)
+    THEN RAISE(ABORT, 'SUPPORT_STORAGE_LIMIT') END;
+END;
+
+CREATE TRIGGER support_user_message_limits_insert
+BEFORE INSERT ON support_feedback_messages
+WHEN NEW.author_role='user'
+BEGIN
+  SELECT CASE WHEN EXISTS (SELECT 1 FROM support_feedback_messages
+    WHERE ticket_id=NEW.ticket_id AND author_role='user' LIMIT 1 OFFSET 24)
+    OR EXISTS (SELECT 1 FROM support_feedback_messages WHERE author_user_id=NEW.author_user_id
+      AND author_role='user' AND created_at >= NEW.created_at - 86400000 LIMIT 1 OFFSET 9)
+    THEN RAISE(ABORT, 'SUPPORT_STORAGE_LIMIT') END;
+END;

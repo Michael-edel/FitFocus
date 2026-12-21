@@ -65,7 +65,14 @@ async function handleProfileWrite(
     throw err;
   }
   if (!isJsonObject(body)) return respond(request, requestId, { error: 'BAD_JSON' }, 400);
-  return profileWriteResponse(request, requestId, await writeProfile(db, user, body, mode));
+  try {
+    return profileWriteResponse(request, requestId, await writeProfile(db, user, body, mode));
+  } catch (error) {
+    if (error instanceof Error && /\bMENU_STORAGE_LIMIT\b/.test(error.message)) {
+      return respond(request, requestId, { error: 'MENU_STORAGE_LIMIT' }, 422);
+    }
+    throw error;
+  }
 }
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {

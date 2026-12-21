@@ -70,6 +70,7 @@ export async function handleMySupportPost({ request, env }: MySupportFeedbackCon
   });
   if (result.kind === "success") return json({ ok: true, ticket: result.ticket });
   if (result.kind === "not-found") return json({ error: "NOT_FOUND", message: "ticket not found" }, 404);
+  if (result.kind === "limit") return json({ error: "SUPPORT_STORAGE_LIMIT" }, 429);
   if (result.kind === "closed") return json({ error: "BAD_REQUEST", message: "ticket closed" }, 400);
   return json({ error: "BAD_REQUEST", message: result.message }, 400);
 }

@@ -270,7 +270,7 @@ describe('/api/support/feedback/my', () => {
     form.set('message', 'reply');
     form.append(
       'attachments',
-      new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'reply.bin', { type: 'application/octet-stream' }),
+      new File([new Uint8Array(1024 * 1024)], 'reply.bin', { type: 'application/octet-stream' }),
     );
 
     const context: SupportFeedbackMyContext = {
@@ -320,7 +320,7 @@ describe('/api/support/feedback/my', () => {
     form.set('message', 'reply');
     form.append(
       'attachments',
-      new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'reply.bin', { type: 'application/octet-stream' }),
+      new File([new Uint8Array(1024 * 1024)], 'reply.bin', { type: 'application/octet-stream' }),
     );
 
     const context: SupportFeedbackMyContext = {

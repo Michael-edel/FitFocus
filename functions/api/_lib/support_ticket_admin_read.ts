@@ -14,8 +14,8 @@ type SupportMessageRow = {
 
 function mapAttachments(records: SupportAttachmentRecord[], scope: { ticketId: string; messageId?: string }) {
   return records.map((attachment, index) => ({
-    ...attachment,
-    data_url: attachment.data_url || attachmentResponseUrl(scope.ticketId, index, scope.messageId),
+    name: attachment.name, mime: attachment.mime, kind: attachment.kind, size: attachment.size,
+    data_url: attachmentResponseUrl(scope.ticketId, index, scope.messageId),
   }));
 }
 
@@ -27,10 +27,10 @@ async function loadMessageThread(db: D1Database, ticketId: string) {
      ORDER BY created_at ASC`,
   ).bind(ticketId).all<SupportMessageRow>();
 
-  return (results || []).map((row) => ({
+  return (results || []).map(({ attachments_json, ...row }) => ({
     ...row,
     attachment_count: Number(row.attachment_count || 0),
-    attachments: mapAttachments(parseAttachmentsJson(row.attachments_json), { ticketId, messageId: row.id }),
+    attachments: mapAttachments(parseAttachmentsJson(attachments_json), { ticketId, messageId: row.id }),
   }));
 }
 
@@ -38,11 +38,12 @@ async function loadMessageThread(db: D1Database, ticketId: string) {
 export async function readAdminSupportTicketDetail(db: D1Database, ticketId: string) {
   const ticket = await readSupportTicketForAdmin(db, ticketId);
   if (!ticket) return null;
+  const { attachments_json, ...publicFields } = ticket;
 
   return {
-    ...ticket,
+    ...publicFields,
     attachment_count: Number(ticket.attachment_count || 0),
-    attachments: mapAttachments(parseAttachmentsJson(ticket.attachments_json), { ticketId }),
+    attachments: mapAttachments(parseAttachmentsJson(attachments_json), { ticketId }),
     messages: await loadMessageThread(db, ticketId),
   };
 }

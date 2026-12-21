@@ -44,7 +44,8 @@ export async function deleteStoredSupportAttachments(
   }
 }
 
-const INLINE_ATTACHMENT_LIMIT = 2 * 1024 * 1024;
+const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
+const INLINE_ATTACHMENT_LIMIT = 64 * 1024;
 
 const SAFE_INLINE_MIME_TYPES = new Set([
   "image/avif",
@@ -164,7 +165,7 @@ export async function fileToAttachment(
     index?: number;
   } = {}
 ): Promise<SupportAttachmentRecord> {
-  if (file.size > INLINE_ATTACHMENT_LIMIT && !options.bucket) {
+  if (file.size > MAX_ATTACHMENT_BYTES || (file.size > INLINE_ATTACHMENT_LIMIT && !options.bucket)) {
     throw new SupportAttachmentTooLargeError();
   }
 
@@ -173,7 +174,7 @@ export async function fileToAttachment(
   const mime = normalizeAttachmentMime(file.type);
   const kind = kindFromMime(mime);
   const baseName = sanitizeFileName(file.name || "attachment");
-  const name = file.name || "attachment";
+  const name = (file.name || "attachment").slice(0, 120);
 
   if (options.bucket && options.ticketId && typeof options.index === "number") {
     const storageKeyPrefix = options.messageId
