@@ -1,5 +1,9 @@
 # Контракты API, критичные для синхронизации
 
+## Семейное планирование v1, 28.12.2026
+
+[Полный контракт](docs/family-planning.md): dining-profiles/dining-profile, preview/date и прежний menu/state. Structured write требует mutationKind planning/purchases, точную дату, roster/profile versions и свежий session proof. Read snapshot не содержит команду. Purchase-only участник меняет только уже существующие купленные количества; структура и автор меню сохраняются. Сервер объявляет familyPlanning после установки полной схемы 0025. Для структурированных записей действует лимит меню из миграции 0023.
+
 Обновлено: 15.10.2026. State описывает серверный компонент P0.7
 в `fix/state-generations` после миграции 0019; profile включает guard/capability
 интеграционной ветки `fix/durable-outbox`.
@@ -137,6 +141,12 @@ baseVersion конфликтует; клиент не выдумывает ack �
 
 ## /api/profile
 
+Сервер связывает профиль и тариф с `sub` подтверждённой сессии. При совпадении
+email двух аккаунтов данные, подписки и роли остаются у исходного владельца.
+После миграции 0023 превышение лимита сохранения меню возвращает HTTP 422
+с кодом `MENU_STORAGE_LIMIT` для профиля и `/api/family/menu/state`.
+Отказ откатывает всю операцию, включая обновление версии.
+
 `/api/me` сообщает `profileSync: { protocol: 1, guard: 1 }`; после миграции
 0020 и проверки таблицы/обоих triggers добавляет `weeklyMenuProjection: 1`.
 Проверенные accountId/sessionId берутся из stateSync того же ответа /me.
@@ -204,6 +214,13 @@ Capability и серверный guard должны быть развёрнут�
 POST `/api/ai` и `/api/weekly_menu/items` проверяют парные
 `X-FitFocus-State-Account` / `X-FitFocus-State-Session` до прикладных эффектов.
 Другой аккаунт, новая сессия того же аккаунта и неполная пара дают 401.
+
+Для `POST /api/ai` поле `feature` задаёт сценарий из
+[серверного списка](functions/api/_lib/ai_telemetry.ts). Отсутствующее поле,
+`null` и пустая строка означают `ai`. Строка длиннее 32 символов до обрезки
+пробелов, неизвестное имя или другой тип дают `400 INVALID_FEATURE` до
+проверки квоты и обращения к кешу или провайдеру. Лимит остаётся общим для
+всех сценариев. Отказ по лимиту не сохраняет событие или статистику в KV.
 
 Ответы содержат соответственно `X-FitFocus-AI-Protocol` / `-Guard` или
 `X-FitFocus-Weekly-Menu-Protocol` / `-Guard` со значением 1 и переданный scope.
@@ -332,6 +349,12 @@ protocol/guard markers. Старые bundles без proof получают 401 �
 [документе сессии административной панели](docs/admin-session.md).
 
 ## Обращения пользователя в поддержку: session guard
+
+Создание и ответ возвращают HTTP 429 с `SUPPORT_STORAGE_LIMIT` при исчерпании
+квоты и HTTP 422 с `SUPPORT_FIELDS_TOO_LONG` для слишком длинного текста.
+Если доступно только хранение в D1, вложения свыше 64 КиБ при размере до 2 МиБ
+получают HTTP 413 с `SUPPORT_INLINE_LIMIT`. Для скачивания вложений клиент
+использует защищённые ссылки. [Лимиты и миграции](docs/menu-support-storage-limits.md).
 
 Новые клиенты читают свои тикеты через `GET /api/support/feedback/my` и
 `GET /api/support/feedback/my?id=…`, создают обращение через

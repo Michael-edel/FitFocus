@@ -1,10 +1,9 @@
 import { nowMs } from './db';
 import { isJsonObject, safeJsonParseObject, type JsonObject } from './json';
 import {
-  migrateLegacyAccountByEmail,
   withProtectedFields,
 } from './legacy_sync';
-import { loadActivePlan, loadActivePlanByEmail } from './plans';
+import { loadActivePlan } from './plans';
 import { writeProfileCas } from './profile_cas';
 import { isProjectableWeeklyMenu } from './personal_menu_projection';
 import { normalizeProfileRecord } from './profile_contract';
@@ -174,9 +173,7 @@ export async function writeProfile(
   if (baseVersion === null) return { kind: 'bad-base-version' };
   if (!isProjectableWeeklyMenu(patch)) return { kind: 'invalid-weekly-menu' };
 
-  const currentMeta = await loadProfileMeta(db, user.sub);
-  if (!currentMeta.profile) await migrateLegacyAccountByEmail(db, user);
-  const refreshedMeta = currentMeta.profile ? currentMeta : await loadProfileMeta(db, user.sub);
+  const refreshedMeta = await loadProfileMeta(db, user.sub);
   if (refreshedMeta.profile && (baseVersion === 0 || refreshedMeta.version !== baseVersion)) {
     return conflict(user, refreshedMeta.profile, refreshedMeta.version);
   }
@@ -185,10 +182,7 @@ export async function writeProfile(
     return { kind: 'invalid-nutrition-age' };
   }
 
-  const directPlan = await loadActivePlan(db, user.sub);
-  const effectivePlan = directPlan === 'free'
-    ? await loadActivePlanByEmail(db, user.email || '')
-    : directPlan;
+  const effectivePlan = await loadActivePlan(db, user.sub);
   const version = (refreshedMeta.version || 0) + 1;
   const profile = withProtectedFields(user, {
     ...(refreshedMeta.profile ?? {}),

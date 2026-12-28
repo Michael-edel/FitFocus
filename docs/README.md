@@ -1,5 +1,8 @@
 # Документация FitFocus
 
+[Семейное планирование одного дня](family-planning.md)
+описывает managed/account профили, роли, количества, CAS/outbox и [переход с 0024 на 0025](family-planning-release.md).
+
 Обновлено: 15.10.2026.
 
 Начните с [текущего состояния проекта](project-status.md): проверенный SHA,
@@ -24,6 +27,7 @@
 | Почему принято архитектурное решение? | [DECISIONS](../DECISIONS.md) и связанный ADR |
 | Как запустить, проверить и выпустить изменение? | [CONTRIBUTING](../CONTRIBUTING.md), затем [чек-лист выпуска](../RELEASE_CHECKLIST.md) |
 | Как перейти на новую схему личных покупок? | [Подготовительный сервер и миграция 0020](profile-cas-rollout.md) |
+| Какие лимиты действуют для меню и поддержки? | [Миграции 0023 и 0024](menu-support-storage-limits.md) |
 | Как подготовить и проверить совместимый откат? | [Артефакт клиента, SW и Pages Worker](release-artifacts.md) |
 | Как проверить origin preview и изоляцию staging? | [Origin и приёмка окружения](staging-origin.md) |
 | Что проверяется в завершении mock API-тестов? | [Жизненный цикл mock API](mock-api-lifecycle.md) |

@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import { test } from './support/mockTest';
+import { navigate } from './support/navigation';
 import { mockApp, openApp, buildMockProfile } from './support/appHarness';
 const account = 'google-e2e-sub'; const sid = 'a'.repeat(64);
 const scope = { 'X-FitFocus-Bootstrap-Protocol': '1', 'X-FitFocus-Bootstrap-Guard': '1',
@@ -48,7 +49,7 @@ test('restores the open food diary and its entries after OAuth and reload', asyn
 
   await openApp(page, '/?auth=google');
   await expect(page).toHaveTitle(/FitFocus/);
-  await page.getByRole('button', { name: 'Питание', exact: true }).click();
+  await navigate(page, 'Дневник питания');
   const meal = page.getByText(mealName, { exact: true });
   await expect(meal).toBeVisible();
   await expect(page).toHaveURL(/\/#nutrition$/);
@@ -57,8 +58,8 @@ test('restores the open food diary and its entries after OAuth and reload', asyn
   await page.reload();
   await expect(page).toHaveURL(/\/#nutrition$/);
   await expect(meal).toBeVisible();
-  await page.getByRole('button', { name: 'Обзор', exact: true }).click();
-  await expect(page).toHaveURL(/\/$/);
+  await navigate(page, 'Личный обзор');
+  await expect(page).toHaveURL(/\/#\/dashboard$/);
   expect(errors).toEqual([]);
 });
 

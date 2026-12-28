@@ -106,8 +106,10 @@ const commitCount = pickCommitCount();
 const builtAt = new Date().toISOString();
 const recentCommits = pickRecentCommits();
 const recentBuilds = pickRecentBuilds();
+const sourceTree = /^[a-f0-9]{40}$/.test(process.env.QA_SOURCE_TREE || '') ? process.env.QA_SOURCE_TREE : null;
 
 const file = `export const BUILD_SOURCE: {
+  readonly sourceTree: string | null;
   readonly branch: string;
   readonly sha: string;
   readonly shortSha: string;
@@ -129,6 +131,7 @@ const file = `export const BUILD_SOURCE: {
     builtAt,
     recentCommits,
     recentBuilds,
+    sourceTree,
   },
   null,
   2

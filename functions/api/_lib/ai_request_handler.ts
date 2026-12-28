@@ -17,7 +17,7 @@ import {
   requestAiProvider,
   type AiProviderResponse,
 } from './ai_provider_request';
-import { logAiEvent, logAiUsage } from './ai_telemetry';
+import { logAiEvent, logAiUsage, parseAiFeature } from './ai_telemetry';
 import { readAiDedupCache, writeAiDedupCache } from './ai_dedup_cache';
 import { readRequestText, RequestBodyTooLargeError } from "./request_body";
 import { isJsonObject, safeJsonParse, type JsonObject } from "./json";
@@ -116,7 +116,10 @@ export async function handleAiPost({ request, env }: { request: Request; env: En
     return jsonResponse({ error: { message: "Invalid JSON body" } }, 400);
   }
 
-  const feature = (typeof body?.feature === "string" && body.feature.length <= 64 && body.feature.trim()) ? body.feature.trim() : "ai";
+  const feature = parseAiFeature(body.feature);
+  if (feature === null) {
+    return jsonResponse({ error: { code: "INVALID_FEATURE", message: "Unsupported AI feature" } }, 400);
+  }
 
   const features = await loadFeatures(env, String(user.sub));
   const settings = await loadSettings(env);

@@ -94,6 +94,12 @@ body { font-family: 'Inter', sans-serif; }
   color: #be123c;
 }
 
+.ff-navigation button:focus-visible,
+.ff-navigation-menu button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
 /* Inputs & placeholders */
 :root[data-ff-theme="light"] .ff-sync-note-success {
   color: #065f46;

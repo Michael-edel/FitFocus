@@ -32,7 +32,7 @@ async function signJwt(payload: Record<string, unknown>) {
   return `${data}.${b64url(sig)}`;
 }
 
-function makeDb() {
+function makeDb(denied?: 'daily' | 'cooldown' | 'burst') {
   const prepared: Array<{ sql: string; binds: unknown[] }> = [];
   const runs: Array<{ sql: string; binds: unknown[] }> = [];
 
@@ -48,6 +48,7 @@ function makeDb() {
           return this;
         },
         async first() {
+          if (denied === 'daily' && sql.includes('FROM usage_daily')) return { count: 3 };
           if (sql.includes('FROM sessions')) return { id: 'sid-1', revoked: 0, expires_at: NOW + 3600 };
           if (sql.includes('FROM users WHERE id = ? LIMIT 1')) return { is_active: 1, deleted_at: null };
           return null;
@@ -60,6 +61,9 @@ function makeDb() {
         },
         async run() {
           runs.push({ sql, binds: this.binds });
+          if (denied && sql.includes('UPDATE ai_rate_limits') && String(this.binds[1]).startsWith(denied + ':')) {
+            return { success: true, meta: { changes: 0 } };
+          }
           return { success: true, meta: { changes: 1 } };
         },
       };
@@ -93,6 +97,50 @@ async function postAi(
 }
 
 describe('/api/ai server configuration', () => {
+  it.each([
+    ['unknown', 'custom_feature'],
+    ['oversized before trimming', ' '.repeat(32) + 'coach'],
+    ['non-string', ['coach']],
+  ])('rejects %s feature labels before quota, cache or provider work', async (_case, feature) => {
+    const db = makeDb();
+    const kv = { get: vi.fn(), put: vi.fn() };
+    const response = await postAi(db, {
+      body: { feature, contents: 'hello' },
+      env: { FITFOCUS_KV: kv },
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: 'INVALID_FEATURE' } });
+    expect(db.prepared.some(({ sql }) => /feature_flags|subscriptions|ai_events|ai_rate_limits|usage_daily/.test(sql))).toBe(false);
+    expect(kv.get).not.toHaveBeenCalled();
+    expect(kv.put).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['cooldown', 'AI_COOLDOWN', 429],
+    ['burst', 'AI_BURST_LIMIT', 429],
+    ['daily', 'PAYWALL', 402],
+  ] as const)('skips telemetry and provider calls after a %s rejection', async (reason, code, status) => {
+    const db = makeDb(reason);
+    const kv = { get: vi.fn(), put: vi.fn() };
+    const provider = vi.fn();
+    vi.stubGlobal('fetch', provider);
+    try {
+      const response = await postAi(db, {
+        body: { feature: 'advice', contents: 'hello' },
+        env: { OPENAI_API_KEY: 'test-key', FITFOCUS_KV: kv },
+      });
+      expect(response.status).toBe(status);
+      expect(await response.json()).toMatchObject({ error: { code } });
+      expect(response.headers.get('X-FF-Quota')).toBe(reason === 'daily' ? 'EXCEEDED' : null);
+      expect(db.prepared.some(({ sql }) => /ai_events|user_cost_daily/.test(sql))).toBe(false);
+      expect(kv.get).not.toHaveBeenCalled();
+      expect(kv.put).not.toHaveBeenCalled();
+      expect(provider).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('does not mutate strict rate-limit buckets when OpenAI API key is missing', async () => {
     const db = makeDb();
     const response = await postAi(db);

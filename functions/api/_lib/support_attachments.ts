@@ -44,7 +44,8 @@ export async function deleteStoredSupportAttachments(
   }
 }
 
-const INLINE_ATTACHMENT_LIMIT = 2 * 1024 * 1024;
+const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
+const INLINE_ATTACHMENT_LIMIT = 64 * 1024;
 
 const SAFE_INLINE_MIME_TYPES = new Set([
   "image/avif",
@@ -67,7 +68,7 @@ const SAFE_INLINE_MIME_TYPES = new Set([
 ]);
 
 export class SupportAttachmentTooLargeError extends Error {
-  constructor() {
+  constructor(readonly inlineOnly = false) {
     super("SUPPORT_ATTACHMENT_TOO_LARGE");
     this.name = "SupportAttachmentTooLargeError";
   }
@@ -164,16 +165,16 @@ export async function fileToAttachment(
     index?: number;
   } = {}
 ): Promise<SupportAttachmentRecord> {
-  if (file.size > INLINE_ATTACHMENT_LIMIT && !options.bucket) {
-    throw new SupportAttachmentTooLargeError();
-  }
+  if (file.size > MAX_ATTACHMENT_BYTES) throw new SupportAttachmentTooLargeError();
+  const canUpload = options.bucket && options.ticketId && typeof options.index === "number";
+  if (!canUpload && file.size > INLINE_ATTACHMENT_LIMIT) throw new SupportAttachmentTooLargeError(true);
 
   const buffer = await file.arrayBuffer();
   const bytes = new Uint8Array(buffer);
   const mime = normalizeAttachmentMime(file.type);
   const kind = kindFromMime(mime);
   const baseName = sanitizeFileName(file.name || "attachment");
-  const name = file.name || "attachment";
+  const name = (file.name || "attachment").slice(0, 120);
 
   if (options.bucket && options.ticketId && typeof options.index === "number") {
     const storageKeyPrefix = options.messageId
@@ -203,7 +204,7 @@ export async function fileToAttachment(
     } catch {
       // Inline D1 storage is limited; do not turn an R2 outage into a huge row.
       if (file.size > INLINE_ATTACHMENT_LIMIT) {
-        throw new SupportAttachmentTooLargeError();
+        throw new SupportAttachmentTooLargeError(true);
       }
     }
   }
