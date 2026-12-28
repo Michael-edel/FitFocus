@@ -1,5 +1,8 @@
 # Документация FitFocus
 
+[Семейное планирование одного дня](family-planning.md)
+описывает managed/account профили, роли, количества, CAS/outbox и [переход с 0024 на 0025](family-planning-release.md).
+
 Обновлено: 15.10.2026.
 
 Начните с [текущего состояния проекта](project-status.md): проверенный SHA,

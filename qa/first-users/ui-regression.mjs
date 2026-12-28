@@ -63,7 +63,10 @@ try {
   expect(kpiBox.y).toBeGreaterThanOrEqual(0); expect(kpiBox.y).toBeLessThan(812);
   await page.screenshot({path:resolve(artifacts,'regression-mobile-plan.png')});
   await page.reload({waitUntil:'networkidle'});
-  if(!await page.getByRole('heading',{name:/Ваш AI/}).isVisible())await page.getByRole('button',{name:'План',exact:true}).click();
+  if(!await page.getByRole('heading',{name:/Ваш AI/}).isVisible()){
+    await page.getByRole('button',{name:'Ещё',exact:true}).click();
+    await page.getByRole('button',{name:'Личный план',exact:true}).click();
+  }
   await expect(page.getByText('1800 ккал',{exact:true})).toBeVisible();
   results.push({case:'functional',pass:true,viewport:'375x812',checks:['CTA visible initially','age999 blocked before AI/profile','BackForward draft','goal-risk control','edited inputs revoke consent','reload requires reconfirmation','plan saved afterreload'],mutationCounts});
   await writeFile(resolve(import.meta.dirname,'functional-regression-results.json'),JSON.stringify(results[0],null,2)+'\n');

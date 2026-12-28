@@ -15,29 +15,26 @@ function readInitialHashTab(): AppTabId | null {
 
 /** Keeps the selected application tab aligned with browser hash navigation. */
 export function useHashTabNavigation(defaultTab: AppTabId) {
-  const [activeTab, setTab] = useState<AppTabId>(() => readInitialHashTab() || defaultTab);
+  const [activeTab, setSelectedTab] = useState<AppTabId>(() => readInitialHashTab() || defaultTab);
   const setActiveTab = useCallback((tab: AppTabId) => {
-    const url = new URL(window.location.href);
-    const hashTab = parseHashTab(url.hash);
-    if (tab === 'nutrition' && hashTab !== 'nutrition') {
-      url.hash = 'nutrition';
-      window.history.replaceState(window.history.state, '', url);
-    } else if (tab !== 'nutrition' && hashTab === 'nutrition') {
-      url.hash = '';
-      window.history.replaceState(window.history.state, '', url);
+    setSelectedTab(tab);
+    if (typeof window !== 'undefined' && parseHashTab(window.location.hash) !== tab) {
+      // Keep the diary's existing deep link while supporting history for all tabs.
+      window.history.pushState(null, '', tab === 'nutrition' ? '#nutrition' : `#/${tab}`);
     }
-    setTab(tab);
   }, []);
 
   useEffect(() => {
     const applyHashTab = () => {
       const tab = readInitialHashTab();
-      if (tab) setTab(tab);
+      if (tab) setSelectedTab(tab);
+      else if (!window.location.hash) setSelectedTab(defaultTab);
     };
     applyHashTab();
     window.addEventListener('hashchange', applyHashTab);
-    return () => window.removeEventListener('hashchange', applyHashTab);
-  }, []);
+    window.addEventListener('popstate', applyHashTab);
+    return () => { window.removeEventListener('hashchange', applyHashTab); window.removeEventListener('popstate', applyHashTab); };
+  }, [defaultTab]);
 
   return { activeTab, setActiveTab };
 }

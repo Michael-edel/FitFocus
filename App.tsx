@@ -579,7 +579,8 @@ const App: React.FC = () => {
   );
   const photoDraft = photoDrafts[0];
   const insightEntry = useMemo(() => (insightModal ? foodDiary.find(it => it.id === insightModal.id) ?? null : null), [insightModal, foodDiary]);
-  const { activeTab, setActiveTab } = useHashTabNavigation('dashboard');
+  const { activeTab, setActiveTab } = useHashTabNavigation('today');
+  const isFamilyWorkspaceTab = activeTab === 'today' || activeTab === 'family' || activeTab === 'shopping';
   const { value: mobileMoreOpen, setValue: setMobileMoreOpen } = useAccountScopedUiState(rootAccountSessionScope, false);
   const sidebarVisibleTabs = isAdmin ? sidebarTabs : sidebarTabs.filter(tab => tab.id !== 'admin');
   const sidebarCoreTabs = sidebarVisibleTabs.filter(tab => sidebarCoreTabIds.includes(tab.id));
@@ -589,20 +590,10 @@ const App: React.FC = () => {
   const mobileMoreTabs = sidebarVisibleTabs.filter(tab => !mobilePrimaryTabIds.includes(tab.id));
 
 
-  // Load Cloud Family context when opening Family / Plan (so users can see family mode immediately)
+  // Daily family screens own their guarded context; do not run the former weekly writer in parallel.
   useEffect(() => {
     setMobileMoreOpen(false);
-    if (activeTab === 'family' || activeTab === 'plan') {
-      void loadCloudFamily();
-    }
-  }, [activeTab, loadCloudFamily]);
-
-  // If plan is in family scope, keep family shopping list fresh
-  useEffect(() => {
-    if (planScope === 'family' && cloudFamily?.id) {
-      void loadFamilyShopping();
-    }
-  }, [planScope, cloudFamily?.id, loadFamilyShopping]);
+  }, [activeTab]);
 
   const { value: isScanning, setValue: setIsScanning } = useAccountScopedUiState(rootAccountSessionScope, false);
   const { value: photoRejection, setValue: setPhotoRejection } = useAccountScopedUiState<string | null>(rootAccountSessionScope, null);
@@ -2020,7 +2011,7 @@ const logWeight = useCallback(async (): Promise<'saved' | 'invalid' | 'failed'> 
   return (
     <div className="min-h-[100dvh] desktop-nav:min-h-screen desktop-nav:pl-64 bg-slate-950 text-slate-100 text-left">
       {allowCachedUiStateRestore && activeTab !== 'dashboard' && activeTab !== 'nutrition' && (
-        <StateStorageNotice accountId={currentUser?.id} />
+        <StateStorageNotice accountId={currentUser?.id} reserveSpace={!isFamilyWorkspaceTab} />
       )}
       <VersionInfoModal open={versionInfoOpen} onClose={() => setVersionInfoOpen(false)} />
       {allowCachedUiStateRestore && photoRejection && !isScanning && (

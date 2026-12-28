@@ -5,11 +5,54 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const required = ['dist/index.html', 'dist/sw.js', 'dist/_routes.json', 'dist/_worker.js/index.js',
-  'source.tar', 'package-lock.json', 'wrangler.toml', 'migrations/0021_family_menu_generations.sql'];
-const supportedMigrations = new Set(['0021_family_menu_generations.sql', '0022_stripe_subscriptions.sql', '0024_support_storage_limits.sql']);
+  'source.tar', 'package-lock.json', 'wrangler.toml'];
+
+const legacy = '0021_family_menu_generations.sql';
+const stripe = '0022_stripe_subscriptions.sql';
+const menuLimits = '0023_menu_storage_limits.sql';
+const supportLimits = '0024_support_storage_limits.sql';
+const planning = '0025_family_planning.sql';
+// The immutable family bridge predates Stripe and used a different number for the same SQL.
+const planningBridge = '0022_family_planning.sql';
+const migrationChains = new Map([
+  [legacy, [legacy]],
+  [stripe, [legacy, stripe]],
+  [supportLimits, [legacy, stripe, menuLimits, supportLimits]],
+  [planningBridge, [legacy, planningBridge]],
+  [planning, [legacy, stripe, menuLimits, supportLimits, planning]],
+]);
+
+export function releaseStorageContract(migration) {
+  const base = { idbVersion: 3, d1Migration: migration };
+  if (!migrationChains.has(migration)) throw new Error('Unsupported release identity or storage contract');
+  if ([planningBridge, planning].includes(migration)) return { ...base, familyPlanning: {
+    schemaVersion: 1, formatMarker: 1, archiveColumn: 'legacy_menu_json',
+    purchaseCas: 1, accountCleanup: 'family_dining_profiles',
+  } };
+  return base;
+}
+
+export function assertRollbackCompatibility(candidate, retained) {
+  const current = candidate.compatibility, previous = retained.compatibility;
+  const migration = current?.d1Migration, target = previous?.d1Migration;
+  const familyPlanning = releaseStorageContract(migration).familyPlanning;
+  const sameSchema = migration === target;
+  const existingBridge = migration === planning && target === planningBridge;
+  const legacyRollback = [stripe, supportLimits].includes(migration) && target === legacy;
+  if (current?.idbVersion !== 3 || previous?.idbVersion !== 3
+    || !(sameSchema || existingBridge || legacyRollback)
+    || !isDeepStrictEqual(current.familyPlanning, familyPlanning)
+    || !isDeepStrictEqual(previous.familyPlanning, familyPlanning)) {
+    throw new Error('Incompatible rollback target: a 0021 worker cannot read structured menus; retain a reviewed family bridge');
+  }
+  if (familyPlanning && candidate.sourceSha === retained.sourceSha) {
+    throw new Error('Candidate and retained family bridge must be distinct reviewed commits');
+  }
+}
 
 function inventory(root, directory = root) {
   return readdirSync(directory).sort().flatMap(name => {
@@ -25,16 +68,16 @@ function inventory(root, directory = root) {
 /** Hashes detect damaged/mixed files; source review and runtime tests establish compatibility. */
 export function verifyReleaseArtifact(root) {
   const manifest = JSON.parse(readFileSync(resolve(root, 'release.json'), 'utf8'));
-  if (manifest.format !== 1 || !/^[a-f0-9]{40}$/.test(manifest.sourceSha)
+  const migration = manifest.compatibility?.d1Migration;
+  const contract = releaseStorageContract(migration);
+  if (manifest.format !== (contract.familyPlanning ? 2 : 1) || !/^[a-f0-9]{40}$/.test(manifest.sourceSha)
     || manifest.compatibility?.idbVersion !== 3
-    || !supportedMigrations.has(manifest.compatibility?.d1Migration)) {
+    || !isDeepStrictEqual(manifest.compatibility?.familyPlanning, contract.familyPlanning)) {
     throw new Error('Unsupported release identity or storage contract');
   }
   const files = inventory(root);
-  const migration = manifest.compatibility.d1Migration;
-  const prerequisites = migration === '0024_support_storage_limits.sql'
-    ? ['migrations/0022_stripe_subscriptions.sql', 'migrations/0023_menu_storage_limits.sql'] : [];
-  for (const file of new Set([...required, ...prerequisites, `migrations/${migration}`])) {
+  const migrations = migrationChains.get(migration).map(name => `migrations/${name}`);
+  for (const file of [...required, ...migrations]) {
     if (!files.some(entry => entry.path === file)) throw new Error(`Missing release file: ${file}`);
   }
   if (JSON.stringify(files) !== JSON.stringify(manifest.files)) throw new Error('Release file inventory or SHA-256 mismatch');
@@ -54,10 +97,12 @@ export function buildReleaseArtifact({ sourceSha, output, project = process.cwd(
   const git = args => execFileSync('git', args, { cwd: project, encoding: 'utf8' }).trim();
   git(['cat-file', '-e', `${sourceSha}^{commit}`]);
   const source = file => git(['show', `${sourceSha}:${file}`]);
-  const d1Migration = source('versioning.ts').match(/DB_MIGRATION_VERSION\s*=\s*"([^"]+)"/)?.[1];
-  if (!/STATE_DATABASE_VERSION\s*=\s*3\s*;/.test(source('storage/stateDatabase.ts')) || !supportedMigrations.has(d1Migration)) {
-    throw new Error('Unsupported IDB or D1 storage contract');
-  }
+  const migration = /DB_MIGRATION_VERSION\s*=\s*"([^"]+)"/.exec(source('versioning.ts'))?.[1];
+  const contract = releaseStorageContract(migration);
+  if (!/STATE_DATABASE_VERSION\s*=\s*3\s*;/.test(source('storage/stateDatabase.ts'))) throw new Error('This packager requires the reviewed IDB v3 contract');
+  // Require all family planning sources in the immutable archive; metadata alone does not establish runtime compatibility.
+  if (contract.familyPlanning) for (const file of [`migrations/${migration}`, 'domain/familyPlanning.ts',
+    'functions/api/_lib/family_planning_state.ts', 'functions/api/_lib/family_dining.ts', 'functions/api/_lib/family_planning_archive.ts']) source(file);
   const require = createRequire(resolve(project, 'package.json'));
   wranglerCli ??= resolve(dirname(require.resolve('wrangler/package.json')), 'bin/wrangler.js');
   const wranglerVersion = execFileSync(process.execPath, [wranglerCli, '--version'], { encoding: 'utf8' }).trim();
@@ -85,9 +130,9 @@ export function buildReleaseArtifact({ sourceSha, output, project = process.cwd(
   for (const file of ['package-lock.json', 'wrangler.toml', 'migrations']) {
     cpSync(resolve(buildRoot, file), resolve(output, file), { recursive: true, errorOnExist: true, force: false });
   }
-  const manifest = { format: 1, sourceSha, builtAt: new Date().toISOString(),
+  const manifest = { format: contract.familyPlanning ? 2 : 1, sourceSha, builtAt: new Date().toISOString(),
     toolchain: { node: process.version, wrangler: wranglerVersion },
-    compatibility: { idbVersion: 3, d1Migration,
+    compatibility: { ...contract,
       date: '2026-02-17', flags: ['nodejs_compat'] }, files: inventory(output) };
   writeFileSync(resolve(output, 'release.json'), JSON.stringify(manifest, null, 2) + '\n');
   verifyReleaseArtifact(output);
