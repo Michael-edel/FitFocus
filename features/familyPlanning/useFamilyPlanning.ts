@@ -127,7 +127,9 @@ export function useFamilyPlanning(options: FamilyPlanningOptions) {
   const outbox = useMemo(() => new DurableOutbox(), [scope]);
   const [family, setFamily] = useState<CloudFamily | null>(null);
   const [roster, setRoster] = useState<FamilyRoster | null>(null);
-  const [published, setPublished] = useState<FamilyWeeklyMenu | null>(null);
+  const [displayed, setDisplayed] = useState<{ repository: FamilyMenuRepository; observation: FamilyMenuObservation } | null>(null);
+  const published = displayed?.observation.menu ?? null;
+  const deliveryRead = useRef(0);
   const [candidate, setCandidate] = useState<Candidate | null>(null);
   const [delivery, setDelivery] = useState<DeliveryState>({ kind: 'loading', message: 'Проверяем сохранённое меню…' });
   const [drafts, setDrafts] = useState<PlanningDrafts>(() => emptyDrafts());
@@ -218,10 +220,15 @@ export function useFamilyPlanning(options: FamilyPlanningOptions) {
 
   const observeDelivery = useCallback(async (repository: FamilyMenuRepository) => {
     if (!loginGuard || !scope.isCurrent()) return;
-    const result = await outbox.deliverySnapshot(currentUser.id, repository.key, loginGuard);
-    if (!scope.isCurrent() || repoRef.current !== repository) return;
-    const local = result.value ? snapshotMenu(result.value) ?? null : null;
-    const operations = result.operations.filter(operation => operation.key === repository.key);
+    const read = ++deliveryRead.current;
+    const isCurrentRead = () => scope.isCurrent() && repoRef.current === repository && read === deliveryRead.current;
+    const result = await repository.observeDelivery(loginGuard).catch(cause => {
+      if (isCurrentRead()) throw cause;
+      return null;
+    });
+    if (!result || !isCurrentRead()) return;
+    const { observation, operations } = result;
+    const local = observation.menu;
     const conflict = operations.find(operation => operation.status === 'conflicted');
     const failed = operations.find(operation => operation.status === 'failed');
     const pending = operations.find(operation => operation.status === 'sending') ?? operations.find(operation => operation.status === 'pending');
@@ -235,14 +242,12 @@ export function useFamilyPlanning(options: FamilyPlanningOptions) {
       const own = ownReceipts.current.get(repository.key);
       const acknowledged = result.acknowledged;
       const exactOwnAck = own && acknowledged?.opId === own.opId && acknowledged.writerId === own.writerId
-        && acknowledged.revision === own.revision && result.revision === own.revision;
-      next = local ? { kind: result.confirmedVersion > 0 ? 'server' : 'local', message: exactOwnAck ? 'Ваши изменения сохранены на сервере.'
-        : result.confirmedVersion > 0 ? 'Показана подтверждённая версия меню.' : 'Меню на устройстве; серверное подтверждение ещё не получено.' }
+        && acknowledged.revision === own.revision && observation.revision === own.revision;
+      next = local ? { kind: observation.confirmedVersion > 0 ? 'server' : 'local', message: exactOwnAck ? 'Ваши изменения сохранены на сервере.'
+        : observation.confirmedVersion > 0 ? 'Показана подтверждённая версия меню.' : 'Меню на устройстве; серверное подтверждение ещё не получено.' }
         : { kind: 'empty', message: 'На эту дату меню ещё не подтверждено.' };
-      if (own && !exactOwnAck && result.revision === own.revision) next = { kind: 'local', message: 'Ожидаем подтверждение именно этой версии.' };
+      if (own && !exactOwnAck && observation.revision === own.revision) next = { kind: 'local', message: 'Ожидаем подтверждение именно этой версии.' };
     }
-    await repository.observe();
-    if (!scope.isCurrent() || repoRef.current !== repository) return;
     if (!candidateRef.current && rosterRef.current) {
       const previous = draftsRef.current;
       const selections = restoredDaySelections(local, previous.date, rosterRef.current,
@@ -252,13 +257,13 @@ export function useFamilyPlanning(options: FamilyPlanningOptions) {
         draftsRef.current = restored; setDrafts(restored);
       }
     }
-    setPublished(local); setDelivery(next);
-  }, [currentUser.id, loginGuard, outbox, scope]);
+    setDisplayed({ repository, observation }); setDelivery(next);
+  }, [loginGuard, scope]);
 
   const loadDay = useCallback(async (session: FamilySession, targetFamily: CloudFamily, date: string) => {
     const repository = new FamilyMenuRepository(currentUser.id, { familyId: targetFamily.id, weekStart: date }, { outbox });
     repoRef.current = repository;
-    setPublished(null); setDelivery({ kind: 'loading', message: 'Проверяем сохранённое меню…' });
+    setDisplayed(null); setDelivery({ kind: 'loading', message: 'Проверяем сохранённое меню…' });
     const before = await repository.observe();
     if (!session.isCurrentSession() || draftsRef.current.date !== date) return;
     await observeDelivery(repository);
@@ -277,7 +282,7 @@ export function useFamilyPlanning(options: FamilyPlanningOptions) {
     if (!isRecord(raw) || raw.family !== null && (!isRecord(raw.family) || typeof raw.family.id !== 'string'
       || typeof raw.family.name !== 'string' || typeof raw.family.owner_user_id !== 'string')) throw new Error('Не удалось проверить семью.');
     if (!raw.family) {
-      familyRef.current = null; setFamily(null); setRoster(null); setPublished(null); repoRef.current = null;
+      familyRef.current = null; setFamily(null); setRoster(null); setDisplayed(null); repoRef.current = null;
       setDelivery({ kind: 'empty', message: 'Создайте семью или присоединитесь по коду.' }); return;
     }
     const next = raw.family as CloudFamily;
@@ -509,7 +514,11 @@ export function useFamilyPlanning(options: FamilyPlanningOptions) {
     const target = familyRef.current, members = rosterRef.current, repository = repoRef.current;
     if (!target || target.owner_user_id !== currentUser.id || !members || !repository) return;
     if (['loading', 'local', 'sending', 'conflict', 'error'].includes(deliveryRef.current.kind)) throw new Error('Сначала подтвердите отправку сохранённой версии. Черновик можно редактировать.');
-    const date = draftsRef.current.date, observation = repository.capture(), revision = inputRevision.current;
+    const date = draftsRef.current.date, revision = inputRevision.current;
+    if (displayed?.repository !== repository || repository.target.familyId !== target.id || repository.target.weekStart !== date) {
+      throw new Error('Данные меню изменились. Обновите меню и повторите действие.');
+    }
+    const { observation } = displayed;
     const inputKey = JSON.stringify({ date, selections, rosterVersion: members.rosterVersion });
     const data = await request(session, `/api/family/menu/generate?week=${encodeURIComponent(date)}`, 'POST', {
       preview: true, familyId: target.id, date, rosterVersion: members.rosterVersion, selections });
@@ -522,7 +531,7 @@ export function useFamilyPlanning(options: FamilyPlanningOptions) {
       || rosterRef.current?.rosterVersion !== members.rosterVersion) return;
     if (revision !== inputRevision.current) throw new Error('Вы изменили выбор во время подготовки. Ваш ввод сохранён; запросите предпросмотр ещё раз.');
     // Preserve purchases/manuals from the displayed local intent as well as server-side preview.
-    const previous = publishedRef.current;
+    const previous = observation.menu;
     const menu = previous && isFamilyPlanningMenu(previous, date)
       ? deriveLegacyFamilyMenu({ ...data.shared.menu.planningV1,
         purchasedQuantities: data.shared.menu.planningV1.purchasedQuantities.map(item => ({ ...item, quantity: previous.planningV1.purchasedQuantities
@@ -537,7 +546,7 @@ export function useFamilyPlanning(options: FamilyPlanningOptions) {
     mutationKind: 'planning' | 'purchases') => {
     const repository = repoRef.current, target = familyRef.current, date = draftsRef.current.date;
     const revision = inputRevision.current;
-    if (!repository || !target || menu.planningV1.date !== date) throw new Error('Дата меню изменилась. Повторите действие.');
+    if (!repository || !target || repository.target.familyId !== target.id || repository.target.weekStart !== date || menu.planningV1.date !== date) throw new Error('Дата меню изменилась. Повторите действие.');
     const operation = await repository.commit(menu, observation, { readGuard: session.guard,
       canCommit: () => session.isCurrentSession() && repoRef.current === repository && familyRef.current?.id === target.id
         && draftsRef.current.date === date }, mutationKind);
@@ -565,13 +574,14 @@ export function useFamilyPlanning(options: FamilyPlanningOptions) {
   });
   const mutatePurchases = (change: (planning: FamilyPlanningV1) => FamilyPlanningV1, mutationKind: 'planning' | 'purchases' = 'purchases') =>
     run('Сохранение покупок', async session => {
-      const menu = publishedRef.current, repository = repoRef.current;
-      if (!menu || !repository || !isFamilyPlanningMenu(menu, draftsRef.current.date)) throw new Error('Сначала подтвердите меню.');
+      if (!displayed || displayed.repository !== repoRef.current || !published || !isFamilyPlanningMenu(published, draftsRef.current.date)) {
+        throw new Error('Сначала подтвердите меню.');
+      }
       if (candidateRef.current) throw new Error('Сначала подтвердите или закройте предпросмотр.');
       if (['loading', 'local', 'sending', 'conflict', 'error'].includes(deliveryRef.current.kind)) throw new Error('Предыдущая версия ещё не подтверждена.');
       if (mutationKind === 'planning' && familyRef.current?.owner_user_id !== currentUser.id) throw new Error('Состав покупок изменяет организатор.');
-      const planning = change(structuredClone(menu.planningV1));
-      await commit(session, deriveLegacyFamilyMenu(planning), repository.capture(), mutationKind);
+      const planning = change(structuredClone(published.planningV1));
+      await commit(session, deriveLegacyFamilyMenu(planning), displayed.observation, mutationKind);
     });
   const setPurchased = (id: string, unit: RawUnit, quantity: number) => mutatePurchases(planning => {
     if (!Number.isFinite(quantity) || quantity < 0) throw new Error('Количество должно быть неотрицательным числом.');

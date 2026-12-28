@@ -28,19 +28,32 @@ export class FamilyMenuRepository {
     if (!isFamilyMenuIntent(intent) || familyMenuStorageKey(this.accountId, intent) !== this.key) throw new Error('FAMILY_MENU_INVALID_LOCAL_SNAPSHOT');
     return intent.menu;
   }
-  async observe(): Promise<FamilyMenuObservation> {
-    const snapshot = await this.outbox.snapshot(this.accountId, this.key, true);
+  private fromSnapshot(snapshot: { revision: number; confirmedVersion: number; value: string | null }): FamilyMenuObservation {
     const previous = this.observation;
-    const observation = { revision: snapshot.revision, confirmedVersion: snapshot.confirmedVersion, menu: this.decode(snapshot.value),
+    return Object.freeze({ revision: snapshot.revision, confirmedVersion: snapshot.confirmedVersion, menu: this.decode(snapshot.value),
       ...(previous?.revision === snapshot.revision && previous.parentOpId ? { parentOpId: previous.parentOpId } : {}),
-    };
+    });
+  }
+  private async reportQueue(): Promise<void> {
     const operations = await this.outbox.list(this.accountId);
     reportStateQueue(this.accountId, operations);
     for (const operation of operations) if (operation.key === this.key && operation.status === 'conflicted') {
       reportStateSaveIssue({ accountId: this.accountId, key: this.key, kind: 'conflicted', reason: operation.reason ?? 'family-menu-conflict' });
     }
+  }
+  async observe(): Promise<FamilyMenuObservation> {
+    const observation = this.fromSnapshot(await this.outbox.snapshot(this.accountId, this.key, true));
+    await this.reportQueue();
     if (!this.observation || this.observation.revision <= observation.revision) this.observation = observation;
     return this.observation;
+  }
+  /** Keep the displayed value, CAS base and delivery status from one guarded IDB transaction. */
+  async observeDelivery(guard: OutboxReadGuard) {
+    const snapshot = await this.outbox.deliverySnapshot(this.accountId, this.key, guard);
+    const observation = this.fromSnapshot(snapshot);
+    // The account-wide indicator needs all keys. Its later read must never change the displayed base.
+    await this.reportQueue();
+    return { observation, operations: snapshot.operations, acknowledged: snapshot.acknowledged };
   }
   async refresh(snapshot: FamilyMenuSnapshot, guard: OutboxReadGuard, before?: FamilyMenuObservation): Promise<FamilyMenuObservation> {
     if (!isFamilyMenuSnapshot(snapshot) || familyMenuStorageKey(this.accountId, snapshot) !== this.key
