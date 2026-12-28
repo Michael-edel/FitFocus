@@ -170,7 +170,7 @@ function buildSupportSystemContext() {
     `Notification permission: ${notificationPermission}`,
     `Build: ${BUILD_SHORT_LABEL}`,
   ];
-  return lines.join('\n');
+  return lines.join('\n').slice(0, 4000);
 }
 
 function fileKind(file: File): AttachmentDraft['kind'] {
@@ -212,7 +212,10 @@ function supportSubmitErrorMessage(status: number, payload: unknown) {
   const body = objectPayload(payload);
   const code = String(body.code || body.error || '');
   if (status === 401 || code === 'UNAUTH') return 'Сессия истекла. Войдите снова и повторите отправку.';
+  if (code === 'SUPPORT_INLINE_LIMIT') return 'Сейчас можно прикрепить файл до 64 КБ. Уменьшите файл или отправьте его позже.';
   if (status === 413 || code === 'PAYLOAD_TOO_LARGE') return 'Слишком большой объём данных. Уменьшите размер вложений и попробуйте снова.';
+  if (code === 'SUPPORT_STORAGE_LIMIT') return 'Достигнут лимит обращений или сообщений. Текст остался в форме.';
+  if (code === 'SUPPORT_FIELDS_TOO_LONG') return 'Сократите текст. Допускается до 200 символов в теме и до 4 000 в сообщении.';
   if (code === 'VALIDATION_ERROR' || code === 'REQUIRED_FIELDS') {
     const labels: Record<string, string> = {
       subject: 'тема',

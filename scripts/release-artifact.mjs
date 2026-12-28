@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const required = ['dist/index.html', 'dist/sw.js', 'dist/_routes.json', 'dist/_worker.js/index.js',
   'source.tar', 'package-lock.json', 'wrangler.toml', 'migrations/0021_family_menu_generations.sql'];
-const supportedMigrations = new Set(['0021_family_menu_generations.sql', '0022_stripe_subscriptions.sql']);
+const supportedMigrations = new Set(['0021_family_menu_generations.sql', '0022_stripe_subscriptions.sql', '0024_support_storage_limits.sql']);
 
 function inventory(root, directory = root) {
   return readdirSync(directory).sort().flatMap(name => {
@@ -31,7 +31,10 @@ export function verifyReleaseArtifact(root) {
     throw new Error('Unsupported release identity or storage contract');
   }
   const files = inventory(root);
-  for (const file of new Set([...required, `migrations/${manifest.compatibility.d1Migration}`])) {
+  const migration = manifest.compatibility.d1Migration;
+  const prerequisites = migration === '0024_support_storage_limits.sql'
+    ? ['migrations/0022_stripe_subscriptions.sql', 'migrations/0023_menu_storage_limits.sql'] : [];
+  for (const file of new Set([...required, ...prerequisites, `migrations/${migration}`])) {
     if (!files.some(entry => entry.path === file)) throw new Error(`Missing release file: ${file}`);
   }
   if (JSON.stringify(files) !== JSON.stringify(manifest.files)) throw new Error('Release file inventory or SHA-256 mismatch');

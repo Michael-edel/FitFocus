@@ -35,14 +35,23 @@ export type AiEventArgs = {
   isFallback?: boolean;
 };
 
-// Finite server-side telemetry dimensions; unknown client labels are not persisted.
-const AI_EVENT_FEATURES = new Set([
-  'ai', 'advice', 'coach_advice', 'personal_plan', 'weekly_menu', 'family_menu',
-  'family_menu_repair', 'foodphoto', 'foodphoto_enhanced', 'plateau', 'wis_text',
+// Current client features and compatibility aliases share one bounded vocabulary.
+const AI_FEATURES = new Set([
+  'ai', 'advice', 'coach', 'coach_advice', 'personal_plan', 'weekly_menu', 'menu_week',
+  'weekly_plan', 'family_menu', 'family_menu_repair', 'foodphoto', 'foodphoto_enhanced',
+  'plateau', 'wis_text', 'recipe', 'council_architect', 'council_nutritionist',
+  'council_physiologist', 'council_psychologist', 'council_chairman',
 ]);
 
+export function parseAiFeature(raw: unknown): string | null {
+  if (raw == null) return 'ai';
+  if (typeof raw !== 'string' || raw.length > 32) return null;
+  const feature = raw.trim() || 'ai';
+  return AI_FEATURES.has(feature) ? feature : null;
+}
+
 export function aiTelemetryFeature(raw: unknown): string {
-  return typeof raw === 'string' && AI_EVENT_FEATURES.has(raw) ? raw : 'ai';
+  return parseAiFeature(raw) ?? 'ai';
 }
 
 const EMPTY_USAGE_RECORD: UsageRecord = {
@@ -55,7 +64,7 @@ export async function logAiEvent(env: AiTelemetryEnv, args: AiEventArgs): Promis
     if (!env.DB) return;
     const baseValues = [
       crypto.randomUUID(), args.userId, Date.now(), aiTelemetryFeature(args.feature), args.status,
-      Math.max(0, Math.round(args.latencyMs)), args.safeMode ? 1 : 0, null, null, args.error || null,
+      Math.max(0, Math.round(args.latencyMs)), args.safeMode ? 1 : 0, null, null, args.error?.slice(0, 512) || null,
     ];
     try {
       await env.DB.prepare(
@@ -65,7 +74,7 @@ export async function logAiEvent(env: AiTelemetryEnv, args: AiEventArgs): Promis
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(
         ...baseValues,
-        args.model || null,
+        args.model?.slice(0, 128) || null,
         Math.max(0, Math.round(Number(args.inputTokens || 0))),
         Math.max(0, Math.round(Number(args.outputTokens || 0))),
         Math.max(0, Math.round(Number(args.totalTokens || 0))),

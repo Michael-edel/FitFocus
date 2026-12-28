@@ -11,17 +11,18 @@ afterEach(() => { for (const root of roots.splice(0)) {
   rmSync(root, { recursive: true, force: true });
 } });
 
-function fixture() {
+function fixture(extraMigrations: string[] = []) {
   const root = mkdtempSync(resolve(tmpdir(), 'fitfocus-artifact-test-')); roots.push(root);
   const paths = ['dist/index.html', 'dist/sw.js', 'dist/_routes.json', 'dist/_worker.js/index.js',
-    'source.tar', 'package-lock.json', 'wrangler.toml', 'migrations/0021_family_menu_generations.sql'];
+    'source.tar', 'package-lock.json', 'wrangler.toml', 'migrations/0021_family_menu_generations.sql',
+    ...extraMigrations.map(name => `migrations/${name}`)];
   const files = paths.sort((a, b) => a.localeCompare(b)).map(path => {
     const bytes = Buffer.from(`fixture: ${path}`);
     mkdirSync(dirname(resolve(root, path)), { recursive: true }); writeFileSync(resolve(root, path), bytes);
     return { path, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
   });
   const manifest = { format: 1, sourceSha: 'a'.repeat(40), compatibility: { idbVersion: 3,
-    d1Migration: '0021_family_menu_generations.sql' }, files };
+    d1Migration: extraMigrations.at(-1) ?? '0021_family_menu_generations.sql' }, files };
   writeFileSync(resolve(root, 'release.json'), JSON.stringify(manifest));
   return { root, manifest };
 }
@@ -59,6 +60,15 @@ describe('retained release integrity', () => {
     manifest.compatibility.d1Migration = '0022_stripe_subscriptions.sql';
     writeFileSync(resolve(root, 'release.json'), JSON.stringify(manifest));
     expect(() => verifyReleaseArtifact(root)).toThrow('Missing release file: migrations/0022_stripe_subscriptions.sql');
+  });
+  it('requires the complete migration chain in a 0024 release, even with a matching inventory', () => {
+    const migrations = ['0022_stripe_subscriptions.sql', '0023_menu_storage_limits.sql', '0024_support_storage_limits.sql'];
+    const complete = fixture(migrations);
+    expect(verifyReleaseArtifact(complete.root)).toEqual(complete.manifest);
+    for (const missing of migrations.slice(0, 2)) {
+      const incomplete = fixture(migrations.filter(name => name !== missing));
+      expect(() => verifyReleaseArtifact(incomplete.root)).toThrow(`Missing release file: migrations/${missing}`);
+    }
   });
   it('refuses mutable references and an output inside the source checkout', () => {
     expect(() => buildReleaseArtifact({ sourceSha: 'HEAD', output: '/unused' })).toThrow('immutable Git');

@@ -1,3 +1,4 @@
+import { supportReplyQuotaReached } from './support_write_quota';
 import { nowMs, uuid } from './db';
 import {
   deleteStoredSupportAttachments,
@@ -19,8 +20,11 @@ function changedRows(result: ChangesResult | null | undefined): number {
 
 export type UserSupportReplyResult =
   | { kind: 'bad-request'; message: string }
+  | { kind: 'fields-too-long' }
+  | { kind: 'inline-limit' }
   | { kind: 'not-found' }
   | { kind: 'closed' }
+  | { kind: 'limit' }
   | { kind: 'success'; ticket: unknown | null };
 
 /** Adds a user reply with attachments and removes uploaded objects if the D1 write cannot be completed. */
@@ -37,8 +41,11 @@ export async function replyToMySupportTicket({
 }): Promise<UserSupportReplyResult> {
   const ticketId = String(form.get('ticket_id') || '').trim();
   const message = String(form.get('message') || '').trim();
+  if (ticketId.length > 128 || message.length > 4000 || form.get('message') instanceof File
+    || form.get('ticket_id') instanceof File) return { kind: 'fields-too-long' };
   if (!ticketId) return { kind: 'bad-request', message: 'ticket id required' };
-  if (!message && !form.getAll('attachments').length) return { kind: 'bad-request', message: 'message required' };
+  const files = form.getAll('attachments').filter((entry): entry is File => entry instanceof File && entry.size > 0);
+  if (!message && !files.length) return { kind: 'bad-request', message: 'message required' };
 
   const ticket = await db.prepare(
     `SELECT id, status
@@ -49,8 +56,8 @@ export async function replyToMySupportTicket({
   if (!ticket) return { kind: 'not-found' };
   if (ticket.status === 'closed') return { kind: 'closed' };
 
-  const files = form.getAll('attachments').filter((entry): entry is File => entry instanceof File && entry.size > 0);
   if (files.length > 3) return { kind: 'bad-request', message: 'Too many attachments' };
+  if (await supportReplyQuotaReached(db, userId, ticketId)) return { kind: 'limit' };
 
   const messageId = uuid();
   const attachments: SupportAttachmentRecord[] = [];
@@ -61,6 +68,7 @@ export async function replyToMySupportTicket({
   } catch (error: unknown) {
     await deleteStoredSupportAttachments(bucket, attachments);
     if (error instanceof SupportAttachmentTooLargeError) {
+      if (error.inlineOnly) return { kind: 'inline-limit' };
       return { kind: 'bad-request', message: 'Файл слишком большой. Прикрепите файл до 2 MB.' };
     }
     return { kind: 'bad-request', message: 'Не удалось обработать вложение' };
@@ -93,6 +101,7 @@ export async function replyToMySupportTicket({
     writeResults = await db.batch(statements);
   } catch (error) {
     await deleteStoredSupportAttachments(bucket, attachments);
+    if (error instanceof Error && /\bSUPPORT_STORAGE_LIMIT\b/.test(error.message)) return { kind: 'limit' };
     throw error;
   }
   if (changedRows(writeResults[0]) === 0 || changedRows(writeResults[1]) === 0) {
