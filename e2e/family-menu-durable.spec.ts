@@ -138,6 +138,28 @@ test('day participation includes loaded members and preserves an explicit owner-
   await healthy(page, errors);
 });
 
+test('Today does not suggest cooking a confirmed dinner with no diners', async ({ page }) => {
+  const { counts, errors } = await setup(page);
+  await openDayEditor(page);
+  const dinner = page.getByRole('group', { name: 'Ужин', exact: true });
+  await dinner.getByRole('checkbox', { name: 'Готовим ужин' }).click();
+  const diner = dinner.getByRole('checkbox', { name: 'E2E User', exact: true });
+  await expect(diner).toBeChecked();
+  await diner.click();
+  await expect(diner).not.toBeChecked();
+  await page.getByRole('button', { name: 'Посмотреть меню на день' }).click();
+  await page.getByRole('button', { name: 'Подтвердить меню' }).click();
+  await expect.poll(() => counts.accepted).toBe(1);
+  await expect.poll(async () => (await saved(page)).operations.length).toBe(0);
+  expect((await saved(page)).menus[0].menu.planningV1.meals).toContainEqual(
+    expect.objectContaining({ slot: 'dinner', participantShares: {} }));
+  await navigate(page, 'Сегодня');
+  const card = page.getByRole('region', { name: 'Ужин сегодня' });
+  await expect(card.getByText('На сегодня ужин ещё не запланирован.')).toBeVisible();
+  await expect(card.getByRole('heading', { level: 3 })).toHaveCount(0);
+  await healthy(page, errors);
+});
+
 test('server preview becomes one durable family menu and purchases operation', async ({ page }, info) => {
   const { counts, errors } = await setup(page);
   await confirmPreview(page);

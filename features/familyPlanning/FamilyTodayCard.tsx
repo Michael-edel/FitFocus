@@ -42,7 +42,8 @@ export function FamilyTodayCard({ readToday, editorDate, roster, onMenu, onShopp
     return () => request.abort();
   }, [date, revision, readToday]);
   const current: Result | null = result?.date === date && result.revision === revision ? result : null;
-  const dinner = current?.plan?.planningV1.meals.find(meal => meal.slot === 'dinner');
+  const dinner = current?.plan?.planningV1.meals.find(meal =>
+    meal.slot === 'dinner' && Object.keys(meal.participantShares).length > 0);
   const recipe = current?.plan?.planningV1.recipes.find(item => item.recipeId === dinner?.recipeId);
   const stale = !!current?.plan && !!roster && current.plan.planningV1.rosterVersion !== roster.rosterVersion;
   return <section className="fp-card" aria-label="Ужин сегодня">
