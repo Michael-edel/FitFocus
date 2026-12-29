@@ -70,12 +70,13 @@ jobs:
         run: npm run build
 
       - name: Browser tests (local mock API)
+        id: browser_tests
         env:
           FITFOCUS_ROLLBACK_ARTIFACT: ${{ runner.temp }}/fitfocus-rollback-b8babb1
         run: npm run test:e2e:mock -- --workers=1
 
       - name: Retain browser diagnostics
-        if: always()
+        if: ${{ failure() && steps.browser_tests.outcome == 'failure' }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: fitfocus-browser-${{ github.run_id }}-${{ github.run_attempt }}
@@ -83,7 +84,7 @@ jobs:
             playwright-report/
             test-results/
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3
 
       - name: Package immutable candidate
         env:
